@@ -1,5 +1,5 @@
 /* ============================================================
-   LoopTrain — 연주 연습용 루프 플레이어
+   LoopPartner — 연주 연습용 루프 플레이어
    - 음원 1개 임포트 → 파형 표시
    - 루프 슬롯 10개 (슬롯 선택 후 파형 드래그로 구간 지정)
    - 선택 구간 무한 반복 + 음정 유지 속도 조절
@@ -181,7 +181,7 @@ async function loadFile(file, opts = {}) {
   state.fileSize  = file.size;
   state.fileBlob  = file;
   state.projectId = opts.projectId || null;
-  state.fileKey   = `looptrain:${file.name}:${file.size}`;
+  state.fileKey   = `looppartner:${file.name}:${file.size}`;
   $('fileName').textContent = file.name;
 
   try {
@@ -778,7 +778,7 @@ requestAnimationFrame(tick);
    ============================================================ */
 function loopData() {
   return {
-    app: 'LoopTrain',
+    app: 'LoopPartner',
     version: 2,
     name: state.fileName.replace(/\.[^.]+$/, ''),
     file: state.fileName,

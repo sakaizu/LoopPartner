@@ -1,5 +1,5 @@
 {
-  "name": "looptrain",
+  "name": "looppartner",
   "version": "1.0.0",
   "description": "연주 연습용 루프 플레이어",
   "main": "main.js",
@@ -12,8 +12,8 @@
     "electron-builder": "^25.0.0"
   },
   "build": {
-    "appId": "com.looptrain.app",
-    "productName": "LoopTrain",
+    "appId": "com.looppartner.app",
+    "productName": "LoopPartner",
     "mac": {
       "category": "public.app-category.music",
       "target": [{ "target": "dmg", "arch": ["universal"] }]

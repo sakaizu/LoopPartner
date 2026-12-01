@@ -1,5 +1,5 @@
 /* ============================================================
-   LoopTrain 로컬 서버 — 의존성 없음 (Node 내장 모듈만 사용)
+   LoopPartner 로컬 서버 — 의존성 없음 (Node 내장 모듈만 사용)
 
      node server.js        →  http://localhost:4178
 
@@ -18,7 +18,7 @@ const fsp  = fs.promises;
 const path = require('path');
 
 const ROOT = __dirname;                            // index.html 이 있는 폴더
-const LIB  = process.env.LOOPTRAIN_LIB || path.join(ROOT, 'PracticeFiles');
+const LIB  = process.env.LOOPPARTNER_LIB || path.join(ROOT, 'PracticeFiles');
 const PORT = Number(process.env.PORT) || 4178;
 const MAX_UPLOAD = 1024 * 1024 * 1024; // 1GB
 
@@ -277,7 +277,7 @@ const server = http.createServer(async (req, res) => {
   }
   await fsp.mkdir(LIB, { recursive: true });       // 폴더를 미리 만들어 눈에 보이게
 
-  console.log(`\n  LoopTrain   →  http://localhost:${PORT}`);
+  console.log(`\n  LoopPartner →  http://localhost:${PORT}`);
   console.log(`  저장 위치   →  ${LIB}\n`);
   console.log(`  종료하려면 Ctrl+C\n`);
 });
@@ -285,9 +285,9 @@ const server = http.createServer(async (req, res) => {
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
     console.error(`\n  ⚠️  포트 ${PORT} 를 이미 다른 프로그램이 쓰고 있습니다.\n`);
-    console.error(`     • 이미 LoopTrain 이 떠 있는 건지 확인:  http://localhost:${PORT}`);
+    console.error(`     • 이미 LoopPartner 가 떠 있는 건지 확인:  http://localhost:${PORT}`);
     console.error(`     • 쓰고 있는 프로그램 확인:              lsof -i :${PORT}`);
-    console.error(`     • 기존 LoopTrain 서버 종료:             pkill -f "node server.js"`);
+    console.error(`     • 기존 LoopPartner 서버 종료:           pkill -f "node server.js"`);
     console.error(`     • 다른 포트로 실행:                     PORT=4179 node server.js\n`);
     process.exit(1);
   }

@@ -1,7 +1,7 @@
 /* ============================================================
-   LoopTrain — Electron 메인 프로세스
+   LoopPartner — Electron 메인 프로세스
    - 내장 HTTP 서버(server.js)를 시작한 뒤 BrowserWindow 열기
-   - 패키징 시 PracticeFiles → ~/Documents/LoopTrain/PracticeFiles
+   - 패키징 시 PracticeFiles → ~/Documents/LoopPartner/PracticeFiles
    ============================================================ */
 
 const { app, BrowserWindow, Menu } = require('electron');
@@ -12,8 +12,8 @@ const PORT = Number(process.env.PORT) || 4178;
 
 // 패키지 앱일 때만 PracticeFiles 위치를 Documents 아래로 이동
 if (app.isPackaged) {
-  process.env.LOOPTRAIN_LIB = path.join(
-    app.getPath('documents'), 'LoopTrain', 'PracticeFiles'
+  process.env.LOOPPARTNER_LIB = path.join(
+    app.getPath('documents'), 'LoopPartner', 'PracticeFiles'
   );
 }
 
@@ -49,7 +49,7 @@ async function createWindow() {
     height: 820,
     minWidth: 900,
     minHeight: 600,
-    title: 'LoopTrain',
+    title: 'LoopPartner',
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -63,9 +63,9 @@ async function createWindow() {
 function buildMenu() {
   const template = [
     {
-      label: 'LoopTrain',
+      label: 'LoopPartner',
       submenu: [
-        { role: 'about', label: 'LoopTrain 정보' },
+        { role: 'about', label: 'LoopPartner 정보' },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
