@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LoopTrain — 연주 연습용 루프 플레이어</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="app">
+
+  <!-- ───────────────── 상단 바 ───────────────── -->
+  <header class="topbar">
+    <div class="logo">LT</div>
+
+    <button class="btn icon" id="btnOpen" title="음원 파일 열기 (O)">📂</button>
+    <div class="filename" id="fileName">음원 파일을 열거나 여기로 드래그하세요</div>
+
+    <div class="spacer"></div>
+
+    <div class="field">
+      <span>Speed</span>
+      <button class="btn step" data-rate="-10" title="−10%">−10</button>
+      <button class="btn step" data-rate="-5"  title="−5% ([)">−5</button>
+      <input type="range" id="rateRange" min="25" max="150" step="1" value="100">
+      <input type="number" id="rateNum" min="25" max="200" step="1" value="100" class="num">
+      <span class="unit">%</span>
+      <button class="btn step" data-rate="5"  title="+5% (])">+5</button>
+      <button class="btn step" data-rate="10" title="+10%">+10</button>
+      <button class="btn step" id="btnRate100" title="원래 속도로 (0으로 리셋)">100</button>
+    </div>
+    <button class="btn toggle active" id="btnPitch" title="속도를 바꿔도 음정 유지">♪ Pitch Lock</button>
+
+    <label class="field">
+      <span>Vol</span>
+      <input type="range" id="volRange" min="0" max="100" step="1" value="80">
+      <span class="num-ro" id="volVal">80</span>
+    </label>
+
+    <button class="srv" id="srvStatus" title="저장 위치">● 확인 중…</button>
+  </header>
+
+  <!-- ───────────────── 메트로놈 ───────────────── -->
+  <section class="metrobar">
+    <span class="metro-title">♩ 메트로놈</span>
+    <button class="btn toggle" id="btnMetro">▶ Start</button>
+    <div class="beat-dots" id="beatDots"></div>
+    <div class="sep"></div>
+    <div class="field">
+      <span>BPM</span>
+      <button class="btn step" id="btnBpmMinus">−</button>
+      <input type="number" id="bpmNum" min="20" max="300" step="1" value="120" class="num">
+      <button class="btn step" id="btnBpmPlus">+</button>
+      <span class="metro-eff" id="metroEff" title="재생 속도가 반영된 실제 BPM"></span>
+    </div>
+    <button class="btn" id="btnTap" title="음악에 맞춰 두드리면 두드린 지점이 1박이 됩니다">Tap</button>
+    <div class="sep"></div>
+    <div class="field">
+      <span>박자</span>
+      <select id="beatSel" class="beat-sel">
+        <option value="2">2/4</option>
+        <option value="3">3/4</option>
+        <option value="4" selected>4/4</option>
+        <option value="6">6/8</option>
+      </select>
+    </div>
+  </section>
+
+  <!-- ───────────────── 파형 ───────────────── -->
+  <section class="wavepanel" id="wavePanel">
+    <canvas id="waveCanvas"></canvas>
+    <canvas id="overlayCanvas"></canvas>
+    <div class="drophint" id="dropHint">
+      <div>
+        <strong>음원 파일을 드래그 앤 드롭</strong>
+        <span>mp3 · m4a · wav · flac · ogg</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ───────────────── 트랜스포트 ───────────────── -->
+  <footer class="transport">
+    <button class="btn icon" id="btnStop" title="정지 (Esc)">■</button>
+    <button class="btn icon play" id="btnPlay" title="재생/일시정지 (Space)">▶</button>
+    <button class="btn icon" id="btnPrev" title="이전 루프 (↑)">⏮</button>
+    <button class="btn icon" id="btnNext" title="다음 루프 (↓)">⏭</button>
+
+    <div class="sep"></div>
+
+    <button class="btn" id="btnIn"  title="현재 위치를 루프 시작점으로 (I)">⌐ In</button>
+    <button class="btn toggle" id="btnLoop" title="루프 반복 On/Off (L)">⟲ Loop</button>
+    <button class="btn" id="btnOut" title="현재 위치를 루프 끝점으로 (O)">Out ¬</button>
+
+    <div class="sep"></div>
+
+    <button class="btn icon" id="btnZoomOut" title="축소 (−)">－</button>
+    <span class="zoom" id="zoomLabel">×1.0</span>
+    <button class="btn icon" id="btnZoomIn" title="확대 (=)">＋</button>
+    <button class="btn" id="btnFit" title="전체 보기 (F)">⤢ Fit</button>
+
+    <div class="sep"></div>
+
+    <div class="time"><span id="tCur">00:00.00</span> / <span id="tTot">00:00.00</span></div>
+
+    <div class="spacer"></div>
+
+    <div class="loopinfo" id="loopInfo">루프 없음</div>
+
+    <div class="sep"></div>
+
+    <button class="btn save" id="btnSave" title="음원 + 루프를 library/ 에 저장 (⌘S)">💾 저장</button>
+    <button class="btn" id="btnLibrary" title="저장된 연습 목록 열기 (⌘O)">📚 라이브러리</button>
+  </footer>
+
+  <!-- ───────────────── 루프 슬롯 10개 ───────────────── -->
+  <section class="loopbar">
+    <div class="loopbar-head">
+      <span>Saved Loops</span>
+      <span class="hint">슬롯 선택 → 파형에서 드래그하면 구간 지정 &nbsp;·&nbsp; 휠: 확대/축소 &nbsp;·&nbsp; 휠버튼 드래그: 패닝</span>
+      <span class="count" id="loopCount">0 / 10</span>
+    </div>
+    <div class="slots" id="slots"></div>
+  </section>
+
+</div>
+
+<!-- ───────────────── 라이브러리 ───────────────── -->
+<div class="modal hidden" id="libModal">
+  <div class="sheet">
+    <header>
+      <strong>📚 연습 라이브러리</strong>
+      <span class="path" id="libPath">library/</span>
+      <button class="btn icon" id="libClose" title="닫기 (Esc)">✕</button>
+    </header>
+    <div class="liblist" id="libList"></div>
+    <footer>
+      <span class="dimtext">음원 파일과 루프 정보가 함께 저장됩니다</span>
+      <div class="spacer"></div>
+      <button class="btn" id="btnExport" title="루프 구간만 .json 파일로 내보내기">⤓ json 내보내기</button>
+      <button class="btn" id="btnImport" title=".json 루프 파일 가져오기">⤒ json 가져오기</button>
+    </footer>
+  </div>
+</div>
+
+<input type="file" id="fileInput" accept="audio/*,.m4a,.mp3,.wav,.flac,.ogg,.aac" hidden>
+<input type="file" id="loopInput" accept=".json,application/json" hidden>
+<audio id="audio" preload="auto"></audio>
+
+<script src="app.js"></script>
+</body>
+</html>

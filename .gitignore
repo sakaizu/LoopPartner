@@ -1,0 +1,12 @@
+# 의존성 / 빌드 결과물
+node_modules/
+dist/
+
+# 연습용 음원 — 저장소에 올리지 않는다 (서버가 실행 시 자동 생성)
+PracticeFiles/
+
+# 로컬 도구 설정
+.claude/
+
+# macOS
+.DS_Store

@@ -1,0 +1,1282 @@
+/* ============================================================
+   LoopTrain — 연주 연습용 루프 플레이어
+   - 음원 1개 임포트 → 파형 표시
+   - 루프 슬롯 10개 (슬롯 선택 후 파형 드래그로 구간 지정)
+   - 선택 구간 무한 반복 + 음정 유지 속도 조절
+   - 루프 구간은 .json 파일로 저장 / 불러오기 + 자동 저장
+   ============================================================ */
+
+const SLOT_COUNT = 10;
+const COLORS = [
+  '#4da3ff', '#ff5d5d', '#2fd0d0', '#b76bff', '#ff9f1c',
+  '#9aa0a6', '#5ce06a', '#ffd93d', '#ff6fb5', '#6b7bff',
+];
+const PEAK_BUCKETS = 200000; // 파형 해상도 (확대 시 디테일용)
+const EDGE_GRAB_PX = 7;      // 루프 가장자리 잡기 허용 오차
+const MIN_LOOP_SEC = 0.05;
+const MIN_VIEW_SEC = 0.25;   // 최대 확대 배율 한계
+const OVERVIEW_H   = 26;     // 하단 전체보기(네비게이터) 높이
+const RULER_H      = 20;
+
+/* ── 상태 ─────────────────────────────────────────────── */
+const state = {
+  fileName: '',
+  fileKey: '',
+  duration: 0,
+  peaks: null,                               // Float32Array [min,max, min,max, ...]
+  loops: new Array(SLOT_COUNT).fill(null),   // {start, end, name}
+  active: 0,
+  loopEnabled: true,
+  drag: null,                                // {mode:'new'|'edge', start, end}
+  pan: null,                                 // {x, viewStart}  휠버튼 드래그
+  view: { start: 0, end: 0 },                // 화면에 보이는 시간 범위(초)
+  objectUrl: null,
+  fileBlob: null,                            // 원본 음원 (라이브러리 저장용)
+  fileSize: 0,
+  projectId: null,                           // library/<id> — 저장돼 있으면 설정됨
+  serverOk: false,                           // 로컬 서버 사용 가능 여부
+  dirty: false,                              // 저장 안 된 변경 사항
+};
+
+/* ── DOM ──────────────────────────────────────────────── */
+const $ = (id) => document.getElementById(id);
+const audio       = $('audio');
+const wavePanel   = $('wavePanel');
+const waveCanvas  = $('waveCanvas');
+const overlay     = $('overlayCanvas');
+const wctx        = waveCanvas.getContext('2d');
+const octx        = overlay.getContext('2d');
+const fileInput   = $('fileInput');
+const loopInput   = $('loopInput');
+const slotsEl     = $('slots');
+
+/* ── 유틸 ─────────────────────────────────────────────── */
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+function fmt(t) {
+  if (!isFinite(t) || t < 0) t = 0;
+  const m = Math.floor(t / 60);
+  const s = Math.floor(t % 60);
+  const c = Math.floor((t * 100) % 100);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
+}
+
+let toastTimer = null;
+function toast(msg, ms = 1600) {
+  let el = $('toast');
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+}
+
+const W = () => wavePanel.clientWidth;
+const H = () => wavePanel.clientHeight;
+
+/* 파형 영역 = 눈금자 아래 ~ 네비게이터 위 */
+const waveH  = () => Math.max(24, H() - RULER_H - OVERVIEW_H);
+const ovTop  = () => H() - OVERVIEW_H;
+
+/* 보이는 범위 ↔ 화면 좌표 */
+const viewSpan = () => (state.view.end - state.view.start) || state.duration || 1;
+const timeToX  = (t) => ((t - state.view.start) / viewSpan()) * W();
+const xToTime  = (x) => clamp(state.view.start + (x / W()) * viewSpan(), 0, state.duration);
+
+/* 전체 길이 ↔ 네비게이터 좌표 */
+const ovToX   = (t) => state.duration ? (t / state.duration) * W() : 0;
+const ovToTime = (x) => state.duration ? clamp(x / W(), 0, 1) * state.duration : 0;
+
+/* ============================================================
+   확대 / 축소 / 패닝
+   ============================================================ */
+function clampView() {
+  const d = state.duration;
+  if (!d) return;
+  const span = clamp(state.view.end - state.view.start, Math.min(MIN_VIEW_SEC, d), d);
+  const s = clamp(state.view.start, 0, d - span);
+  state.view.start = s;
+  state.view.end   = s + span;
+}
+
+function refreshView() {
+  clampView();
+  $('zoomLabel').textContent = '×' + (state.duration / viewSpan()).toFixed(1);
+  drawWave();
+  drawOverlay();
+}
+
+function fitView() {
+  state.view.start = 0;
+  state.view.end   = state.duration;
+  refreshView();
+}
+
+/** 화면 x 좌표를 고정점으로 확대/축소. factor > 1 이면 축소 */
+function zoomAt(x, factor) {
+  if (!state.duration) return;
+  const t   = xToTime(x);
+  const rel = clamp((t - state.view.start) / viewSpan(), 0, 1);
+  const span = clamp(viewSpan() * factor, Math.min(MIN_VIEW_SEC, state.duration), state.duration);
+  state.view.start = t - rel * span;
+  state.view.end   = state.view.start + span;
+  refreshView();
+}
+
+/** 가운데(또는 재생헤드) 기준 확대/축소 — 버튼·단축키용 */
+function zoomStep(factor) {
+  const t = (audio.currentTime > state.view.start && audio.currentTime < state.view.end)
+    ? audio.currentTime
+    : (state.view.start + state.view.end) / 2;
+  zoomAt(timeToX(t), factor);
+}
+
+function panByPixels(dx) {
+  if (!state.duration) return;
+  const dt = (dx / W()) * viewSpan();
+  state.view.start += dt;
+  state.view.end   += dt;
+  refreshView();
+}
+
+/** 특정 시각을 화면 중앙에 두기 */
+function centerOn(t) {
+  const half = viewSpan() / 2;
+  state.view.start = t - half;
+  state.view.end   = t + half;
+  refreshView();
+}
+
+/* 휠 = 확대/축소, Shift+휠(또는 가로 스크롤) = 패닝 */
+wavePanel.addEventListener('wheel', (e) => {
+  if (!state.duration) return;
+  e.preventDefault();
+
+  const horizontal = e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY);
+  if (horizontal) {
+    panByPixels(e.shiftKey ? e.deltaY : e.deltaX);
+    return;
+  }
+  // 트랙패드 핀치는 ctrlKey가 붙어서 들어온다 → 조금 더 민감하게
+  const factor = clamp(Math.pow(1.0025, e.deltaY * (e.ctrlKey ? 2.5 : 1)), 0.2, 5);
+  zoomAt(e.offsetX, factor);
+}, { passive: false });
+
+/* 휠버튼(가운데 클릭) 자동 스크롤 방지 */
+wavePanel.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
+wavePanel.addEventListener('auxclick',  (e) => { if (e.button === 1) e.preventDefault(); });
+
+/* ============================================================
+   파일 로드 & 파형 분석
+   ============================================================ */
+async function loadFile(file, opts = {}) {
+  if (!file) return;
+  toast('디코딩 중…');
+
+  if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
+  state.objectUrl = URL.createObjectURL(file);
+  audio.src = state.objectUrl;
+
+  state.fileName  = file.name;
+  state.fileSize  = file.size;
+  state.fileBlob  = file;
+  state.projectId = opts.projectId || null;
+  state.fileKey   = `looptrain:${file.name}:${file.size}`;
+  $('fileName').textContent = file.name;
+
+  try {
+    const buf = await file.arrayBuffer();
+    const ac  = new (window.AudioContext || window.webkitAudioContext)();
+    const ab  = await ac.decodeAudioData(buf);
+    ac.close();
+
+    state.duration = ab.duration;
+    state.peaks    = computePeaks(ab, Math.min(PEAK_BUCKETS, ab.length));
+  } catch (e) {
+    console.error(e);
+    toast('파형 분석 실패 — 재생만 가능합니다');
+    state.peaks = null;
+    await new Promise((res) => audio.addEventListener('loadedmetadata', res, { once: true }));
+    state.duration = audio.duration || 0;
+  }
+
+  $('dropHint').classList.add('hidden');
+  $('tTot').textContent = fmt(state.duration);
+
+  // 루프 복원: ① 넘겨받은 데이터 ② 라이브러리의 같은 파일 ③ 브라우저 자동 저장
+  state.loops = new Array(SLOT_COUNT).fill(null);
+  state.active = 0;
+
+  if (opts.data) {
+    applyLoopData(opts.data);
+  } else {
+    const match = await findInLibrary(file.name, file.size);
+    if (match) {
+      state.projectId = match.id;
+      applyLoopData(match);
+      toast(`라이브러리에서 "${match.name}" 루프를 불러왔습니다`);
+    } else {
+      const saved = localStorage.getItem(state.fileKey);
+      if (saved) {
+        try { applyLoopData(JSON.parse(saved)); toast('저장된 루프를 복원했습니다'); }
+        catch { /* 무시 */ }
+      }
+    }
+  }
+
+  applyRate();
+  renderSlots();
+  fitView();
+  markDirty(false);
+}
+
+function computePeaks(buffer, buckets) {
+  const ch   = buffer.numberOfChannels;
+  const data = [];
+  for (let c = 0; c < ch; c++) data.push(buffer.getChannelData(c));
+
+  const len  = buffer.length;
+  const step = len / buckets;
+  const out  = new Float32Array(buckets * 2);
+
+  for (let i = 0; i < buckets; i++) {
+    const s = Math.floor(i * step);
+    const e = Math.min(len, Math.floor((i + 1) * step));
+    let min = 1, max = -1;
+    for (let c = 0; c < ch; c++) {
+      const d = data[c];
+      // 긴 파일에서도 빠르도록 버킷당 최대 512 샘플만 훑는다
+      const stride = Math.max(1, Math.floor((e - s) / 512));
+      for (let j = s; j < e; j += stride) {
+        const v = d[j];
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+    }
+    out[i * 2]     = min === 1 ? 0 : min;
+    out[i * 2 + 1] = max === -1 ? 0 : max;
+  }
+  return out;
+}
+
+/* ============================================================
+   파형 그리기
+   ============================================================ */
+function sizeCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = W(), h = H();
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width  = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return ctx;
+}
+
+function drawWave() {
+  const ctx = sizeCanvas(waveCanvas);
+  const w = W();
+  if (!state.duration) return;
+
+  const top = RULER_H;
+  const bh  = waveH();
+  const mid = top + bh / 2;
+
+  drawRuler(ctx, w);
+
+  // 파형 — 보이는 범위만 그린다
+  if (state.peaks) {
+    const n    = state.peaks.length / 2;
+    const span = viewSpan();
+    ctx.fillStyle = '#8d8d8d';
+    for (let x = 0; x < w; x++) {
+      const t0 = state.view.start + (x / w) * span;
+      const t1 = state.view.start + ((x + 1) / w) * span;
+      let b0 = Math.floor((t0 / state.duration) * n);
+      let b1 = Math.max(b0 + 1, Math.ceil((t1 / state.duration) * n));
+      if (b1 <= 0 || b0 >= n) continue;
+      b0 = Math.max(0, b0); b1 = Math.min(n, b1);
+
+      let min = 1, max = -1;
+      for (let b = b0; b < b1; b++) {
+        const lo = state.peaks[b * 2], hi = state.peaks[b * 2 + 1];
+        if (lo < min) min = lo;
+        if (hi > max) max = hi;
+      }
+      if (max < min) { min = 0; max = 0; }
+      const y1 = mid - max * (bh / 2) * 0.95;
+      const y2 = mid - min * (bh / 2) * 0.95;
+      ctx.fillRect(x, y1, 1, Math.max(1, y2 - y1));
+    }
+  } else {
+    ctx.fillStyle = '#3a3a3a';
+    ctx.fillRect(0, mid - 1, w, 2);
+  }
+
+  // 루프 구간들
+  state.loops.forEach((lp, i) => {
+    if (!lp) return;
+    drawLoopRegion(ctx, i, lp, i === state.active, top, bh);
+  });
+
+  drawOverview(ctx, w);
+}
+
+function drawRuler(ctx, w) {
+  const steps = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+  const span  = viewSpan();
+  const step  = steps.find((s) => span / s <= 12) || 600;
+
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(0, 0, w, RULER_H);
+  ctx.strokeStyle = '#2e2e2e';
+  ctx.beginPath(); ctx.moveTo(0, RULER_H + .5); ctx.lineTo(w, RULER_H + .5); ctx.stroke();
+
+  ctx.font = '10px ui-monospace, Menlo, monospace';
+  ctx.fillStyle = '#6f6f6f';
+  ctx.textBaseline = 'middle';
+
+  const first = Math.ceil(state.view.start / step) * step;
+  for (let t = first; t <= state.view.end + 1e-6; t += step) {
+    const x = timeToX(t);
+    ctx.fillRect(x, RULER_H - 6, 1, 6);
+    const m = Math.floor(t / 60), s = Math.floor(t % 60);
+    const label = step < 1
+      ? `${m}:${String(s).padStart(2, '0')}.${String(Math.round((t % 1) * 100) % 100).padStart(2, '0')}`
+      : `${m}:${String(s).padStart(2, '0')}`;
+    ctx.fillText(label, x + 4, RULER_H / 2);
+  }
+}
+
+/* 하단 네비게이터: 곡 전체 + 현재 보고 있는 창 */
+function drawOverview(ctx, w) {
+  const y = ovTop();
+
+  ctx.fillStyle = '#151515';
+  ctx.fillRect(0, y, w, OVERVIEW_H);
+  ctx.strokeStyle = '#2e2e2e';
+  ctx.beginPath(); ctx.moveTo(0, y + .5); ctx.lineTo(w, y + .5); ctx.stroke();
+
+  // 축소된 전체 파형
+  if (state.peaks) {
+    const n = state.peaks.length / 2;
+    const mid = y + OVERVIEW_H / 2;
+    ctx.fillStyle = '#3f3f3f';
+    for (let x = 0; x < w; x++) {
+      const b0 = Math.floor((x / w) * n);
+      const b1 = Math.max(b0 + 1, Math.floor(((x + 1) / w) * n));
+      let max = 0;
+      for (let b = b0; b < b1 && b < n; b++) {
+        max = Math.max(max, Math.abs(state.peaks[b * 2]), Math.abs(state.peaks[b * 2 + 1]));
+      }
+      const hh = max * (OVERVIEW_H / 2 - 3);
+      ctx.fillRect(x, mid - hh, 1, Math.max(1, hh * 2));
+    }
+  }
+
+  // 루프 위치 표시
+  state.loops.forEach((lp, i) => {
+    if (!lp) return;
+    ctx.fillStyle = hexA(COLORS[i], i === state.active ? 0.85 : 0.45);
+    ctx.fillRect(ovToX(lp.start), y + 2, Math.max(2, ovToX(lp.end) - ovToX(lp.start)), OVERVIEW_H - 4);
+  });
+
+  // 현재 보이는 창
+  const x1 = ovToX(state.view.start), x2 = ovToX(state.view.end);
+  ctx.fillStyle = 'rgba(255,255,255,.10)';
+  ctx.fillRect(x1, y + 1, Math.max(2, x2 - x1), OVERVIEW_H - 2);
+  ctx.strokeStyle = 'rgba(255,255,255,.55)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x1 + .5, y + 1.5, Math.max(2, x2 - x1) - 1, OVERVIEW_H - 3);
+}
+
+function drawLoopRegion(ctx, idx, lp, isActive, top, bh) {
+  const c  = COLORS[idx];
+  const x1 = timeToX(lp.start);
+  const x2 = timeToX(lp.end);
+
+  ctx.fillStyle = hexA(c, isActive ? 0.20 : 0.07);
+  ctx.fillRect(x1, top, Math.max(1, x2 - x1), bh);
+
+  ctx.fillStyle = c;
+  ctx.globalAlpha = isActive ? 1 : 0.55;
+  ctx.fillRect(x1, top, 2, bh);
+  ctx.fillRect(x2 - 2, top, 2, bh);
+
+  // 번호 깃발 — 구간 시작이 화면 밖이면 왼쪽 끝에 붙여 둔다
+  const label = String(idx + 1 === 10 ? 0 : idx + 1);
+  const fx = clamp(x1, 0, Math.max(0, W() - 15));
+  if (x2 > 0 && x1 < W()) ctx.fillRect(fx, top, 15, 14);
+  ctx.fillStyle = '#111';
+  const flagX = fx;
+  ctx.font = 'bold 10px -apple-system, sans-serif';
+  ctx.textBaseline = 'middle';
+  if (x2 > 0 && x1 < W()) ctx.fillText(label, flagX + 4, top + 7);
+  ctx.globalAlpha = 1;
+}
+
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+/* 오버레이: 재생 헤드 + 드래그 중인 구간 */
+function drawOverlay() {
+  const ctx = sizeCanvas(overlay);
+  if (!state.duration) return;
+  const bottom = ovTop();
+
+  if (state.drag) {
+    const a = Math.min(state.drag.start, state.drag.end);
+    const b = Math.max(state.drag.start, state.drag.end);
+    const c = COLORS[state.active];
+    ctx.fillStyle = hexA(c, 0.28);
+    ctx.fillRect(timeToX(a), RULER_H, timeToX(b) - timeToX(a), bottom - RULER_H);
+    ctx.fillStyle = c;
+    ctx.fillRect(timeToX(a), RULER_H, 2, bottom - RULER_H);
+    ctx.fillRect(timeToX(b) - 2, RULER_H, 2, bottom - RULER_H);
+  }
+
+  const x = timeToX(audio.currentTime);
+  if (x >= -2 && x <= W() + 2) {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x - 1, 0, 2, bottom);
+    ctx.beginPath();
+    ctx.arc(x, RULER_H + 6, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 네비게이터 쪽 재생 위치
+  ctx.fillStyle = 'rgba(255,255,255,.8)';
+  ctx.fillRect(ovToX(audio.currentTime), bottom + 1, 1, OVERVIEW_H - 2);
+}
+
+/* ============================================================
+   루프 슬롯 UI
+   ============================================================ */
+function renderSlots() {
+  slotsEl.innerHTML = '';
+  state.loops.forEach((lp, i) => {
+    const el = document.createElement('div');
+    el.className = 'slot' + (lp ? ' filled' : '') + (i === state.active ? ' active' : '');
+    el.style.setProperty('--c', COLORS[i]);
+    el.title = lp
+      ? `${lp.name}  ${fmt(lp.start)} → ${fmt(lp.end)}  (더블클릭: 이름 변경)`
+      : `Loop ${i + 1} — 비어 있음. 선택 후 파형을 드래그하세요`;
+
+    el.innerHTML =
+      `<span class="dot"></span><span class="label">${escapeHtml(lp ? lp.name : `Loop ${i + 1}`)}</span>` +
+      (lp ? `<button class="clear" title="이 루프 지우기">✕</button>` : '');
+
+    el.addEventListener('click', (e) => {
+      if (e.target.classList.contains('clear')) { e.stopPropagation(); clearLoop(i); return; }
+      selectSlot(i, true);
+    });
+    el.addEventListener('dblclick', () => renameSlot(i, el));
+    slotsEl.appendChild(el);
+  });
+
+  const n = state.loops.filter(Boolean).length;
+  $('loopCount').textContent = `${n} / ${SLOT_COUNT}`;
+  updateLoopInfo();
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (m) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]
+  ));
+}
+
+function renameSlot(i, el) {
+  const lp = state.loops[i];
+  if (!lp) return;
+  const label = el.querySelector('.label');
+  const input = document.createElement('input');
+  input.className = 'edit';
+  input.value = lp.name;
+  label.replaceWith(input);
+  input.focus();
+  input.select();
+  const done = () => {
+    lp.name = input.value.trim() || `Loop ${i + 1}`;
+    persist();
+    renderSlots();
+  };
+  input.addEventListener('blur', done);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') input.blur();
+    if (e.key === 'Escape') { input.value = lp.name; input.blur(); }
+    e.stopPropagation();
+  });
+}
+
+function selectSlot(i, seek) {
+  state.active = i;
+  const lp = state.loops[i];
+  if (lp && seek) {
+    audio.currentTime = lp.start;
+    setLoopEnabled(true);
+    revealLoop(lp);
+  }
+  renderSlots();
+  drawWave();
+}
+
+/** 선택한 루프가 화면 밖이면 보이게 맞춘다 */
+function revealLoop(lp) {
+  if (!lp || !state.duration) return;
+  const len = lp.end - lp.start;
+  if (len > viewSpan()) {
+    state.view.start = lp.start - len * 0.05;
+    state.view.end   = lp.end   + len * 0.05;
+    refreshView();
+  } else if (lp.start < state.view.start || lp.end > state.view.end) {
+    centerOn((lp.start + lp.end) / 2);
+  }
+}
+
+function clearLoop(i) {
+  state.loops[i] = null;
+  persist();
+  renderSlots();
+  drawWave();
+  toast(`Loop ${i + 1} 삭제`);
+}
+
+function setLoop(i, start, end) {
+  if (Math.abs(end - start) < MIN_LOOP_SEC) return;
+  const prev = state.loops[i];
+  state.loops[i] = {
+    start: Math.min(start, end),
+    end: Math.max(start, end),
+    name: prev ? prev.name : `Loop ${i + 1}`,
+  };
+  persist();
+  renderSlots();
+  drawWave();
+}
+
+function updateLoopInfo() {
+  const lp = state.loops[state.active];
+  $('loopInfo').textContent = lp
+    ? `▶ ${lp.name}   ${fmt(lp.start)} → ${fmt(lp.end)}   (${(lp.end - lp.start).toFixed(2)}s)`
+    : `Loop ${state.active + 1} 선택됨 — 파형에서 드래그하여 구간 지정`;
+}
+
+function setLoopEnabled(on) {
+  state.loopEnabled = on;
+  $('btnLoop').classList.toggle('active', on);
+}
+
+function jumpLoop(dir) {
+  const filled = state.loops.map((l, i) => (l ? i : -1)).filter((i) => i >= 0);
+  if (!filled.length) return;
+  const pos = filled.indexOf(state.active);
+  const next = pos === -1
+    ? filled[0]
+    : filled[(pos + dir + filled.length) % filled.length];
+  selectSlot(next, true);
+}
+
+/* ============================================================
+   파형 드래그 인터랙션
+   ============================================================ */
+let pointerDownX = null;
+
+wavePanel.addEventListener('pointerdown', (e) => {
+  if (!state.duration) return;
+  try { wavePanel.setPointerCapture(e.pointerId); } catch { /* 캡처 실패해도 진행 */ }
+  const x = e.offsetX;
+  pointerDownX = x;
+
+  // 휠버튼(또는 Alt+드래그) → 패닝
+  if (e.button === 1 || e.altKey) {
+    e.preventDefault();
+    state.pan = { x: e.clientX, viewStart: state.view.start };
+    wavePanel.style.cursor = 'grabbing';
+    return;
+  }
+
+  // 하단 네비게이터 → 보는 위치 이동
+  if (e.offsetY >= ovTop()) {
+    state.pan = { ov: true };
+    centerOn(ovToTime(x));
+    return;
+  }
+
+  const lp = state.loops[state.active];
+  if (lp) {
+    if (Math.abs(x - timeToX(lp.start)) <= EDGE_GRAB_PX) {
+      state.drag = { mode: 'edge', start: lp.end, end: lp.start };
+      return;
+    }
+    if (Math.abs(x - timeToX(lp.end)) <= EDGE_GRAB_PX) {
+      state.drag = { mode: 'edge', start: lp.start, end: lp.end };
+      return;
+    }
+  }
+  state.drag = { mode: 'new', start: xToTime(x), end: xToTime(x) };
+});
+
+wavePanel.addEventListener('pointermove', (e) => {
+  if (!state.duration) return;
+
+  if (state.pan) {
+    if (state.pan.ov) {
+      centerOn(ovToTime(e.offsetX));
+    } else {
+      const span = viewSpan();
+      const dt = ((e.clientX - state.pan.x) / W()) * span;
+      state.view.start = state.pan.viewStart - dt;
+      state.view.end   = state.view.start + span;
+      refreshView();
+    }
+    return;
+  }
+
+  // 가장자리 위에서는 커서 변경
+  const lp = state.loops[state.active];
+  if (!state.drag) {
+    const overNav = e.offsetY >= ovTop();
+    const near = !overNav && lp &&
+      (Math.abs(e.offsetX - timeToX(lp.start)) <= EDGE_GRAB_PX ||
+       Math.abs(e.offsetX - timeToX(lp.end))   <= EDGE_GRAB_PX);
+    wavePanel.style.cursor = overNav ? 'grab' : (near ? 'ew-resize' : 'crosshair');
+    return;
+  }
+  state.drag.end = xToTime(e.offsetX);
+  drawOverlay();
+});
+
+wavePanel.addEventListener('pointerup', (e) => {
+  if (state.pan) { state.pan = null; wavePanel.style.cursor = 'crosshair'; return; }
+  if (!state.drag) return;
+  const moved = Math.abs(e.offsetX - pointerDownX);
+  const d = state.drag;
+  state.drag = null;
+
+  if (moved < 4 && d.mode === 'new') {
+    audio.currentTime = xToTime(e.offsetX);   // 단순 클릭 = 탐색
+  } else {
+    setLoop(state.active, d.start, d.end);
+    audio.currentTime = Math.min(d.start, d.end);
+    setLoopEnabled(true);
+  }
+  drawOverlay();
+});
+
+wavePanel.addEventListener('pointercancel', () => {
+  state.drag = null; state.pan = null;
+  wavePanel.style.cursor = 'crosshair';
+  drawOverlay();
+});
+
+/* ── 드래그 앤 드롭으로 파일 열기 ── */
+['dragenter', 'dragover'].forEach((ev) =>
+  wavePanel.addEventListener(ev, (e) => { e.preventDefault(); wavePanel.classList.add('dragover'); }));
+['dragleave', 'drop'].forEach((ev) =>
+  wavePanel.addEventListener(ev, () => wavePanel.classList.remove('dragover')));
+wavePanel.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0];
+  if (!f) return;
+  if (f.name.endsWith('.json')) importLoopFile(f);
+  else loadFile(f);
+});
+
+/* ============================================================
+   트랜스포트
+   ============================================================ */
+function togglePlay() {
+  if (!audio.src) return;
+  if (audio.paused) {
+    const lp = state.loops[state.active];
+    if (state.loopEnabled && lp && (audio.currentTime < lp.start || audio.currentTime >= lp.end - 0.01)) {
+      audio.currentTime = lp.start;
+    }
+    audio.play();
+  } else {
+    audio.pause();
+  }
+}
+
+function applyRate() {
+  const r = clamp(parseFloat($('rateNum').value) || 100, 25, 200);
+  audio.playbackRate = r / 100;
+  const keep = $('btnPitch').classList.contains('active');
+  audio.preservesPitch = keep;
+  audio.mozPreservesPitch = keep;
+  audio.webkitPreservesPitch = keep;
+  metroUpdateEff();
+}
+
+$('btnOpen').onclick   = () => fileInput.click();
+fileInput.onchange     = (e) => e.target.files[0] && loadFile(e.target.files[0]);
+$('btnPlay').onclick   = togglePlay;
+$('btnStop').onclick   = () => { audio.pause(); audio.currentTime = state.loops[state.active]?.start ?? 0; };
+$('btnPrev').onclick   = () => jumpLoop(-1);
+$('btnNext').onclick   = () => jumpLoop(1);
+$('btnLoop').onclick   = () => setLoopEnabled(!state.loopEnabled);
+
+$('btnIn').onclick = () => {
+  const lp = state.loops[state.active];
+  const end = lp ? lp.end : Math.min(state.duration, audio.currentTime + 4);
+  setLoop(state.active, audio.currentTime, end);
+};
+$('btnOut').onclick = () => {
+  const lp = state.loops[state.active];
+  const start = lp ? lp.start : Math.max(0, audio.currentTime - 4);
+  setLoop(state.active, start, audio.currentTime);
+};
+
+$('btnPitch').onclick = (e) => { e.currentTarget.classList.toggle('active'); applyRate(); };
+
+$('btnZoomIn').onclick  = () => zoomStep(1 / 1.6);
+$('btnZoomOut').onclick = () => zoomStep(1.6);
+$('btnFit').onclick     = fitView;
+
+$('rateRange').oninput = (e) => { $('rateNum').value = e.target.value; applyRate(); };
+$('rateNum').oninput   = (e) => { $('rateRange').value = clamp(e.target.value, 25, 150); applyRate(); };
+
+document.querySelectorAll('.btn.step[data-rate]').forEach((b) => {
+  b.onclick = () => nudgeRate(+b.dataset.rate);
+});
+$('btnRate100').onclick = () => setRate(100);
+
+$('volRange').oninput = (e) => {
+  audio.volume = e.target.value / 100;
+  $('volVal').textContent = e.target.value;
+};
+audio.volume = 0.8;
+
+audio.addEventListener('play',  () => { $('btnPlay').textContent = '❚❚'; });
+audio.addEventListener('pause', () => { $('btnPlay').textContent = '▶'; });
+
+/* ── 재생 루프 감시 ── */
+function tick() {
+  if (state.duration) {
+    const lp = state.loops[state.active];
+    if (state.loopEnabled && lp && !audio.paused && audio.currentTime >= lp.end - 0.015) {
+      audio.currentTime = lp.start;
+    }
+    // 확대 상태에서 재생헤드가 화면을 벗어나면 따라간다
+    if (!audio.paused && !state.pan && !state.drag &&
+        (audio.currentTime < state.view.start || audio.currentTime > state.view.end)) {
+      centerOn(audio.currentTime);
+    }
+    $('tCur').textContent = fmt(audio.currentTime);
+    drawOverlay();
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+/* ============================================================
+   루프 파일 저장 / 불러오기
+   ============================================================ */
+function loopData() {
+  return {
+    app: 'LoopTrain',
+    version: 2,
+    name: state.fileName.replace(/\.[^.]+$/, ''),
+    file: state.fileName,
+    size: state.fileSize,
+    duration: +state.duration.toFixed(3),
+    rate: parseFloat($('rateNum').value),
+    savedAt: new Date().toISOString(),
+    loops: state.loops.map((lp, i) => (lp ? {
+      slot: i + 1,
+      name: lp.name,
+      start: +lp.start.toFixed(3),
+      end: +lp.end.toFixed(3),
+    } : null)),
+  };
+}
+
+function applyLoopData(data) {
+  if (!data || !Array.isArray(data.loops)) throw new Error('형식 오류');
+  state.loops = new Array(SLOT_COUNT).fill(null);
+  data.loops.forEach((lp, i) => {
+    if (!lp) return;
+    const idx = (lp.slot ? lp.slot - 1 : i);
+    if (idx < 0 || idx >= SLOT_COUNT) return;
+    state.loops[idx] = {
+      start: +lp.start || 0,
+      end: +lp.end || 0,
+      name: lp.name || `Loop ${idx + 1}`,
+    };
+  });
+  if (data.rate) {
+    $('rateNum').value = data.rate;
+    $('rateRange').value = clamp(data.rate, 25, 150);
+    applyRate();
+  }
+  renderSlots();
+  drawWave();
+}
+
+let autoSaveTimer = null;
+
+function persist() {
+  if (!state.fileKey) return;
+  try { localStorage.setItem(state.fileKey, JSON.stringify(loopData())); } catch { /* 용량 초과 무시 */ }
+
+  // 이미 라이브러리에 있는 프로젝트면 루프 변경을 자동으로 반영
+  if (state.serverOk && state.projectId) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = setTimeout(() => {
+      apiCall('/' + encodeURIComponent(state.projectId), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(loopData()),
+      }).then(() => markDirty(false)).catch(() => markDirty(true));
+    }, 700);
+  } else {
+    markDirty(true);
+  }
+}
+
+/* ============================================================
+   라이브러리 — library/<id>/ 에 음원 + 루프를 함께 저장
+   (로컬 서버가 떠 있을 때만 동작. `node server.js`)
+   ============================================================ */
+const API = '/api/projects';
+
+async function apiCall(path, opts = {}) {
+  const res = await fetch(API + path, opts);
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  return res.headers.get('content-type')?.includes('json') ? res.json() : res;
+}
+
+/** 서버 상태 확인 — 실패해도 버튼을 영구히 막지 않고, 누를 때마다 다시 확인한다 */
+async function checkServer() {
+  try {
+    const info = await apiCall('');
+    state.serverOk = true;
+    state.libDir   = info.dir || 'PracticeFiles';
+  } catch {
+    state.serverOk = false;
+  }
+  updateServerUI();
+  return state.serverOk;
+}
+
+function updateServerUI() {
+  const el = $('srvStatus');
+  el.classList.toggle('off', !state.serverOk);
+  if (state.serverOk) {
+    const short = state.libDir.split('/').slice(-2).join('/');
+    el.textContent = `● ${short}`;
+    el.title = `저장 위치: ${state.libDir}`;
+  } else {
+    el.textContent = '● 저장 불가 — 눌러서 다시 확인';
+    el.title = '터미널에서 `node server.js` 를 실행한 뒤 http://localhost:4178 로 접속하세요';
+  }
+  $('libPath').textContent = state.serverOk ? state.libDir : 'PracticeFiles/';
+}
+
+function offlineHint() {
+  return location.protocol === 'file:'
+    ? '파일을 직접 연 상태라 저장할 수 없습니다. 터미널에서 `node server.js` 실행 후 http://localhost:4178 로 접속하세요'
+    : '서버가 꺼져 있습니다. 터미널에서 `node server.js` 를 실행하세요';
+}
+
+/** 저장·라이브러리를 쓰기 직전에 서버를 다시 확인 (나중에 서버를 켜도 바로 동작) */
+async function ensureServer() {
+  if (state.serverOk) return true;
+  if (await checkServer()) { toast('서버에 연결됐습니다'); return true; }
+  toast(offlineHint(), 5000);
+  return false;
+}
+
+$('srvStatus').onclick = () => ensureServer();
+window.addEventListener('focus', () => { if (!state.serverOk) checkServer(); });
+
+async function listProjects() {
+  if (!state.serverOk) return [];
+  try { return (await apiCall('')).projects; } catch { return []; }
+}
+
+/** 같은 음원(파일명 + 크기)이 이미 라이브러리에 있는지 */
+async function findInLibrary(name, size) {
+  const hit = (await listProjects()).find((p) => p.file === name && p.size === size);
+  return hit ? apiCall('/' + encodeURIComponent(hit.id)).catch(() => null) : null;
+}
+
+function markDirty(on = true) {
+  state.dirty = on && !!state.fileName;
+  $('btnSave').classList.toggle('dirty', state.dirty);
+  $('btnSave').textContent = state.dirty ? '💾 저장 *' : '💾 저장';
+}
+
+/** 음원 + 루프를 라이브러리에 저장. 이미 저장된 프로젝트면 루프만 갱신 */
+async function saveProject() {
+  if (!state.fileName) return toast('먼저 음원을 열어주세요');
+  if (!await ensureServer()) return;
+
+  const meta = loopData();
+  try {
+    if (state.projectId) {
+      await apiCall('/' + encodeURIComponent(state.projectId), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(meta),
+      });
+      toast('저장했습니다');
+    } else {
+      toast('음원 복사 중…');
+      const { id } = await apiCall('', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(meta),
+      });
+      const ext = (state.fileName.match(/\.[a-z0-9]{1,5}$/i) || ['.bin'])[0];
+      await apiCall(`/${encodeURIComponent(id)}/audio?ext=${encodeURIComponent(ext)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: state.fileBlob,
+      });
+      state.projectId = id;
+      toast(`library/${id} 에 저장했습니다`);
+    }
+    markDirty(false);
+  } catch (err) {
+    console.error(err);
+    toast('저장 실패: ' + err.message);
+  }
+}
+
+/** 저장해 둔 프로젝트를 음원까지 통째로 불러오기 */
+async function openProject(id) {
+  try {
+    toast('불러오는 중…');
+    const proj = await apiCall('/' + encodeURIComponent(id));
+    const res  = await fetch(`${API}/${encodeURIComponent(id)}/audio`);
+    if (!res.ok) throw new Error('음원 파일이 없습니다');
+    const blob = await res.blob();
+    const file = new File([blob], proj.file || 'audio', { type: blob.type });
+    await loadFile(file, { projectId: id, data: proj });
+    closeLibrary();
+    toast(`"${proj.name || id}" 불러옴`);
+  } catch (err) {
+    console.error(err);
+    toast('불러오기 실패: ' + err.message);
+  }
+}
+
+async function deleteProject(id, name) {
+  if (!confirm(`"${name}" 을(를) 음원까지 삭제할까요?\n(library/${id} 폴더가 지워집니다)`)) return;
+  try {
+    await apiCall('/' + encodeURIComponent(id), { method: 'DELETE' });
+    if (state.projectId === id) { state.projectId = null; markDirty(true); }
+    renderLibrary();
+    toast('삭제했습니다');
+  } catch (err) { toast('삭제 실패: ' + err.message); }
+}
+
+async function renderLibrary() {
+  const list = $('libList');
+  list.innerHTML = `<div class="libempty">불러오는 중…</div>`;
+  const projects = await listProjects();
+
+  if (!state.serverOk) {
+    list.innerHTML = `<div class="libempty">
+      저장 기능이 꺼져 있습니다.<br>
+      터미널에서 <strong>node server.js</strong> 를 실행한 뒤
+      <strong>http://localhost:4178</strong> 로 접속하세요.
+    </div>`;
+    return;
+  }
+
+  if (!projects.length) {
+    list.innerHTML = `<div class="libempty">
+      저장된 연습이 없습니다.<br>
+      음원을 열고 루프를 만든 뒤 <strong>💾 저장</strong>을 누르면 여기에 쌓입니다.
+    </div>`;
+    return;
+  }
+
+  list.innerHTML = '';
+  projects.forEach((p) => {
+    const el = document.createElement('div');
+    el.className = 'libitem' + (p.id === state.projectId ? ' current' : '');
+
+    const date = p.savedAt ? new Date(p.savedAt).toLocaleString('ko-KR', {
+      year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    }) : '';
+    const mb = p.size ? (p.size / 1048576).toFixed(1) + 'MB' : '';
+
+    el.innerHTML =
+      `<div class="main">
+         <div class="nm">${escapeHtml(p.name || p.id)}</div>
+         <div class="meta">루프 ${p.loopCount}개 · ${fmt(p.duration)} · ${p.rate}% · ${mb} · ${date}</div>
+       </div>
+       <div class="chips">${
+         (p.slots || []).map((s) => `<span class="chip" style="background:${COLORS[s] || '#666'}"></span>`).join('')
+       }</div>
+       <button class="del">삭제</button>`;
+
+    el.addEventListener('click', (e) => {
+      if (e.target.classList.contains('del')) { e.stopPropagation(); deleteProject(p.id, p.name); return; }
+      openProject(p.id);
+    });
+    list.appendChild(el);
+  });
+}
+
+async function openLibrary() {
+  $('libModal').classList.remove('hidden');
+  await ensureServer();
+  renderLibrary();
+}
+function closeLibrary() { $('libModal').classList.add('hidden'); }
+
+$('btnSave').onclick    = saveProject;
+$('btnLibrary').onclick = openLibrary;
+$('libClose').onclick   = closeLibrary;
+$('libModal').addEventListener('click', (e) => { if (e.target.id === 'libModal') closeLibrary(); });
+
+checkServer();
+
+/* ── json 내보내기 / 가져오기 (백업용) ── */
+$('btnExport').onclick = () => {
+  if (!state.fileName) return toast('먼저 음원을 열어주세요');
+  const blob = new Blob([JSON.stringify(loopData(), null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = state.fileName.replace(/\.[^.]+$/, '') + '.loops.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast('루프 파일을 저장했습니다');
+};
+
+$('btnImport').onclick = () => loopInput.click();
+loopInput.onchange = (e) => e.target.files[0] && importLoopFile(e.target.files[0]);
+
+async function importLoopFile(file) {
+  try {
+    applyLoopData(JSON.parse(await file.text()));
+    persist();
+    toast('루프를 불러왔습니다');
+  } catch (err) {
+    toast('루프 파일을 읽을 수 없습니다');
+  }
+}
+
+/* ============================================================
+   키보드 단축키
+   ============================================================ */
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  const k = e.key;
+
+  // ⌘S 저장 · ⌘O 라이브러리
+  if ((e.metaKey || e.ctrlKey) && (k === 's' || k === 'o')) {
+    e.preventDefault();
+    k === 's' ? saveProject() : openLibrary();
+    return;
+  }
+  if (e.metaKey || e.ctrlKey) return;
+
+  const libOpen = !$('libModal').classList.contains('hidden');
+  if (libOpen) { if (k === 'Escape') closeLibrary(); return; }
+
+  if (k === ' ')            { e.preventDefault(); togglePlay(); }
+  else if (k === 'Escape')  { $('btnStop').click(); }
+  else if (/^[0-9]$/.test(k)) { selectSlot(k === '0' ? 9 : +k - 1, true); }
+  else if (k === 'i' || k === 'I') $('btnIn').click();
+  else if (k === 'o' || k === 'O') $('btnOut').click();
+  else if (k === 'l' || k === 'L') setLoopEnabled(!state.loopEnabled);
+  else if (k === 'ArrowLeft')  { audio.currentTime = Math.max(0, audio.currentTime - (e.shiftKey ? 1 : 5)); }
+  else if (k === 'ArrowRight') { audio.currentTime = Math.min(state.duration, audio.currentTime + (e.shiftKey ? 1 : 5)); }
+  else if (k === 'ArrowUp')    { e.preventDefault(); jumpLoop(-1); }
+  else if (k === 'ArrowDown')  { e.preventDefault(); jumpLoop(1); }
+  else if (k === '[') nudgeRate(-5);
+  else if (k === ']') nudgeRate(5);
+  else if (k === '-' || k === '_') zoomStep(1.6);
+  else if (k === '=' || k === '+') zoomStep(1 / 1.6);
+  else if (k === 'f' || k === 'F') fitView();
+});
+
+function setRate(v) {
+  v = clamp(v, 25, 200);
+  $('rateNum').value   = v;
+  $('rateRange').value = clamp(v, 25, 150);
+  applyRate();
+  persist();
+}
+
+function nudgeRate(d) {
+  setRate((parseFloat($('rateNum').value) || 100) + d);
+}
+
+/* ── 리사이즈 ── */
+new ResizeObserver(() => { clampView(); drawWave(); drawOverlay(); }).observe(wavePanel);
+
+/* ── 저장하지 않은 변경 경고 ── */
+window.addEventListener('beforeunload', (e) => {
+  if (state.dirty) { e.preventDefault(); e.returnValue = ''; }
+});
+
+/* ============================================================
+   메트로놈
+   ============================================================ */
+const metro = {
+  running: false,
+  bpm: 120,       // 100% 속도 기준 템포
+  beats: 4,       // 현재 박자표 분자
+  beat: 0,        // 다음에 울릴 박자 번호 (0 = 강박)
+  nextTime: 0,    // AudioContext 기준 다음 클릭 예정 시각
+  ctx: null,
+  tapTimes: [],   // Tap Tempo 기록 (AudioContext 초)
+  timerId: null,
+  pending: [],    // 예약해 둔 클릭 — 탭으로 위상을 바꿀 때 취소해야 한다
+};
+
+/** 재생 속도가 반영된 실제 BPM — 음원을 75% 로 늦추면 메트로놈도 75% */
+const metroEffBpm = () => metro.bpm * (audio.playbackRate || 1);
+
+function metroCtx() {
+  if (!metro.ctx) metro.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (metro.ctx.state === 'suspended') metro.ctx.resume();
+  return metro.ctx;
+}
+
+function metroClick(time, accent) {
+  const ctx  = metroCtx();
+  const osc  = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.frequency.value = accent ? 1200 : 800;
+  gain.gain.setValueAtTime(accent ? 0.5 : 0.3, time);
+  gain.gain.exponentialRampToValueAtTime(0.001, time + 0.08);
+  osc.start(time);
+  osc.stop(time + 0.1);
+  return osc;
+}
+
+/** 아직 울리지 않은 예약 클릭을 취소 (탭 직후 잔향 방지) */
+function metroFlush() {
+  const now = metro.ctx ? metro.ctx.currentTime : 0;
+  metro.pending.forEach((p) => {
+    if (p.at > now) { p.osc.stop(); clearTimeout(p.vis); }
+  });
+  metro.pending = [];
+}
+
+function metroSchedule() {
+  if (!metro.running) return;
+  const ctx        = metroCtx();
+  const secPerBeat = 60 / metroEffBpm();
+
+  while (metro.nextTime < ctx.currentTime + 0.12) {
+    const beat = metro.beat;
+    const osc  = metroClick(metro.nextTime, beat === 0);
+    // 시각 효과: 오디오 시각과 싱크가 맞도록 setTimeout 으로 예약
+    const vis  = setTimeout(() => metroPulse(beat),
+                            Math.max(0, (metro.nextTime - ctx.currentTime) * 1000));
+    metro.pending.push({ osc, at: metro.nextTime, vis });
+    metro.beat     = (metro.beat + 1) % metro.beats;
+    metro.nextTime += secPerBeat;
+  }
+  metro.pending = metro.pending.filter((p) => p.at > ctx.currentTime);
+  metro.timerId = setTimeout(metroSchedule, 25);
+}
+
+function metroPulse(beat) {
+  const dots = document.querySelectorAll('.beat-dot');
+  dots.forEach((d, i) => d.classList.toggle('lit', i === beat));
+  setTimeout(() => dots.forEach((d) => d.classList.remove('lit')), 110);
+}
+
+function metroRunUI(on) {
+  $('btnMetro').classList.toggle('active', on);
+  $('btnMetro').textContent = on ? '■ Stop' : '▶ Start';
+}
+
+function metroStart() {
+  const ctx = metroCtx();
+  metro.running  = true;
+  metro.beat     = 0;
+  metro.nextTime = ctx.currentTime + 0.05;
+  metroRunUI(true);
+  metroSchedule();
+}
+
+function metroStop() {
+  metro.running = false;
+  clearTimeout(metro.timerId);
+  metroFlush();
+  metroRunUI(false);
+  document.querySelectorAll('.beat-dot').forEach((d) => d.classList.remove('lit'));
+}
+
+/** 주어진 시각을 1박(강박)으로 삼아 박자 위상을 다시 맞춘다 */
+function metroAnchorAt(t) {
+  metroFlush();
+  clearTimeout(metro.timerId);
+  metro.running  = true;
+  metro.beat     = 1 % metro.beats;
+  metro.nextTime = t + 60 / metroEffBpm();
+  metroRunUI(true);
+  metroPulse(0);
+  metroSchedule();
+}
+
+function metroSetBpm(v) {
+  metro.bpm = Math.round(clamp(v, 20, 300));
+  $('bpmNum').value = metro.bpm;
+  metroUpdateEff();
+}
+
+/** 속도 보정된 실제 BPM 표시 (100% 일 때는 숨김) */
+function metroUpdateEff() {
+  const eff = metroEffBpm();
+  $('metroEff').textContent = Math.abs(eff - metro.bpm) < 0.05 ? '' : `→ ${+eff.toFixed(1)}`;
+}
+
+function metroRenderDots() {
+  const el = $('beatDots');
+  el.innerHTML = '';
+  for (let i = 0; i < metro.beats; i++) {
+    const d = document.createElement('div');
+    d.className = 'beat-dot' + (i === 0 ? ' accent' : '');
+    el.appendChild(d);
+  }
+}
+
+$('btnMetro').onclick    = () => (metro.running ? metroStop() : metroStart());
+$('btnBpmMinus').onclick = () => metroSetBpm(metro.bpm - 1);
+$('btnBpmPlus').onclick  = () => metroSetBpm(metro.bpm + 1);
+$('bpmNum').oninput      = (e) => metroSetBpm(parseInt(e.target.value) || 120);
+$('beatSel').onchange    = (e) => {
+  metro.beats = parseInt(e.target.value);
+  metro.beat  = 0;
+  metroRenderDots();
+};
+
+/* 탭 — 두드린 순간을 1박으로 삼아 즉시 시작하거나 위상을 다시 맞춘다 */
+$('btnTap').onclick = () => {
+  const now = metroCtx().currentTime;
+  if (metro.tapTimes.length && now - metro.tapTimes.at(-1) > 2) metro.tapTimes = [];
+  metro.tapTimes.push(now);
+  if (metro.tapTimes.length > 8) metro.tapTimes.shift();
+
+  // 두드린 템포는 '현재 속도 기준'이므로 100% 환산값을 저장한다
+  if (metro.tapTimes.length >= 2) {
+    const span = metro.tapTimes.at(-1) - metro.tapTimes[0];
+    metroSetBpm(60 * (metro.tapTimes.length - 1) / span / (audio.playbackRate || 1));
+  }
+  metroAnchorAt(now);
+};
+
+metroRenderDots();
+metroUpdateEff();
+
+/* ── 초기화 ── */
+renderSlots();
+setLoopEnabled(true);
+markDirty(false);

@@ -1,0 +1,30 @@
+{
+  "name": "looptrain",
+  "version": "1.0.0",
+  "description": "연주 연습용 루프 플레이어",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --mac"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.looptrain.app",
+    "productName": "LoopTrain",
+    "mac": {
+      "category": "public.app-category.music",
+      "target": [{ "target": "dmg", "arch": ["universal"] }]
+    },
+    "files": [
+      "main.js",
+      "server.js",
+      "index.html",
+      "app.js",
+      "styles.css"
+    ],
+    "asar": true
+  }
+}
