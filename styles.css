@@ -263,6 +263,54 @@ body{
   font-variant-numeric:tabular-nums;min-width:42px;
 }
 
+/* ── 입력 · 모니터 · 튜너 ── */
+.inputbar{
+  display:flex;flex-direction:column;gap:8px;
+  background:var(--panel);border:1px solid var(--line);border-radius:10px;
+  padding:8px 12px;
+}
+.inrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.in-dev{max-width:230px;text-overflow:ellipsis}
+.inlevel{
+  width:90px;height:8px;border-radius:4px;overflow:hidden;
+  background:var(--panel2);border:1px solid var(--line);
+}
+.inlevel i{display:block;height:100%;width:0;background:#5ce06a;transition:width .04s linear}
+.inlevel i.clip{background:#ff5d5d}
+#inVol{width:90px}
+
+.tuner{
+  display:flex;align-items:center;gap:22px;flex-wrap:wrap;
+  padding:8px 4px 2px;border-top:1px solid var(--line);
+}
+.tuner[hidden]{display:none}
+.tuner-read{min-width:96px;display:flex;align-items:baseline;justify-content:center;gap:2px}
+.tuner-note{font-size:44px;font-weight:700;line-height:1;color:var(--dim);transition:color .1s}
+.tuner-oct{font-size:16px;color:var(--dim)}
+.tuner.hit .tuner-note{color:var(--accent)}
+.tuner.intune .tuner-note{color:#5ce06a}
+.tuner-meter{flex:1;min-width:260px;max-width:520px}
+.tuner-scale,.tuner-info{
+  display:flex;justify-content:space-between;
+  color:var(--dim);font-size:10px;font-variant-numeric:tabular-nums;
+}
+.tuner-info{font-size:12px;margin-top:3px}
+.tuner-track{position:relative;height:14px;margin:3px 0;background:var(--panel2);border:1px solid var(--line);border-radius:7px}
+.tuner-center{position:absolute;left:50%;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:var(--dim)}
+.tuner-needle{
+  position:absolute;left:50%;top:-3px;bottom:-3px;width:4px;margin-left:-2px;
+  border-radius:2px;background:var(--accent);transition:left .08s linear,background .1s;
+}
+.tuner.intune .tuner-needle{background:#5ce06a;box-shadow:0 0 8px rgba(92,224,106,.7)}
+.tuner-strings{display:flex;gap:6px}
+.gstr{
+  min-width:30px;text-align:center;padding:4px 6px;border-radius:5px;
+  background:var(--panel2);border:1px solid var(--line);color:var(--dim);
+  font-size:12px;font-weight:600;
+}
+.gstr.near{border-color:var(--accent);color:var(--accent)}
+.tuner.intune .gstr.near{border-color:#5ce06a;color:#5ce06a}
+
 #toast{
   position:fixed;left:50%;bottom:24px;transform:translateX(-50%);
   background:#000d;border:1px solid var(--line);border-radius:8px;

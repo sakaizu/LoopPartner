@@ -4,7 +4,7 @@
    - 패키징 시 PracticeFiles → ~/Documents/LoopPartner/PracticeFiles
    ============================================================ */
 
-const { app, BrowserWindow, Menu } = require('electron');
+const { app, BrowserWindow, Menu, session, systemPreferences } = require('electron');
 const path = require('path');
 const http = require('http');
 
@@ -38,6 +38,27 @@ function waitForServer() {
       });
     };
     check();
+  });
+}
+
+/** 오디오 입력(마이크) 권한 — 우리 로컬 서버 페이지에만 허용하고, macOS 에서는 시스템 권한 창을 띄운다 */
+function setupMediaPermissions() {
+  const origin = `http://localhost:${PORT}`;
+  const isOurs = (url) => typeof url === 'string' && url.startsWith(origin);
+
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
+    permission === 'media' && isOurs(requestingOrigin));
+
+  session.defaultSession.setPermissionRequestHandler(async (wc, permission, callback, details) => {
+    if (permission !== 'media' || !isOurs(details.requestingUrl || wc.getURL())) return callback(false);
+    if (process.platform !== 'darwin') return callback(true);
+    try {
+      const wantsAudio = !details.mediaTypes || details.mediaTypes.includes('audio');
+      const ok = wantsAudio ? await systemPreferences.askForMediaAccess('microphone') : false;
+      callback(ok);
+    } catch {
+      callback(false);
+    }
   });
 }
 
@@ -111,6 +132,7 @@ function buildMenu() {
 
 app.whenReady().then(() => {
   buildMenu();
+  setupMediaPermissions();
   createWindow();
 });
 

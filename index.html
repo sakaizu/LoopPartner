@@ -41,6 +41,42 @@
     <button class="srv" id="srvStatus" title="저장 위치">● 확인 중…</button>
   </header>
 
+  <!-- ───────────────── 입력 · 모니터 · 튜너 ───────────────── -->
+  <section class="inputbar">
+    <div class="inrow">
+      <span class="metro-title">🎸 입력</span>
+      <select id="inDevice" class="beat-sel in-dev" title="오디오 입력 장치"></select>
+      <button class="btn step" id="btnInRefresh" title="마이크 권한 요청 · 장치 목록 새로고침">🔄</button>
+      <select id="inChannel" class="beat-sel" title="입력 채널 (오디오 인터페이스의 몇 번 입력인지)"></select>
+      <div class="inlevel" title="입력 레벨"><i id="inLevel"></i></div>
+      <div class="sep"></div>
+      <button class="btn toggle" id="btnMonitor" title="선택한 입력을 스피커/헤드폰으로 들려줍니다 (헤드폰 권장 — 스피커+내장 마이크는 하울링)">🎧 모니터</button>
+      <div class="field">
+        <span>볼륨</span>
+        <input type="range" id="inVol" min="0" max="200" step="1" value="100">
+        <span class="num-ro" id="inVolVal">100%</span>
+      </div>
+      <div class="sep"></div>
+      <button class="btn toggle" id="btnTuner">🎵 튜너</button>
+      <div class="field">
+        <span>A4</span>
+        <input type="number" id="tunerRef" class="num" min="415" max="466" step="1" value="440">
+        <span class="unit">Hz</span>
+      </div>
+    </div>
+    <div class="tuner" id="tunerPanel" hidden>
+      <div class="tuner-read">
+        <span class="tuner-note" id="tunerNote">—</span><span class="tuner-oct" id="tunerOct"></span>
+      </div>
+      <div class="tuner-meter">
+        <div class="tuner-scale"><span>−50</span><span>0</span><span>+50</span></div>
+        <div class="tuner-track"><i class="tuner-center"></i><i class="tuner-needle" id="tunerNeedle"></i></div>
+        <div class="tuner-info"><span id="tunerCents"></span><span id="tunerHz"></span></div>
+      </div>
+      <div class="tuner-strings" id="tunerStrings" title="표준 튜닝 (6번줄 → 1번줄)"></div>
+    </div>
+  </section>
+
   <!-- ───────────────── 메트로놈 ───────────────── -->
   <section class="metrobar">
     <span class="metro-title">♩ 메트로놈</span>
@@ -147,6 +183,7 @@
 <input type="file" id="loopInput" accept=".json,application/json" hidden>
 <audio id="audio" preload="auto"></audio>
 
-<script src="app.js"></script>
+  <script src="app.js"></script>
+  <script src="input.js"></script>
 </body>
 </html>
