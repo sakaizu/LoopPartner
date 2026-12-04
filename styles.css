@@ -54,6 +54,8 @@ body{
   color:#1a1200;
   font-weight:600;
 }
+.mute-btn{min-width:88px;padding:5px 9px}
+.mute-btn.active{background:#542626;border-color:var(--tuner-hot);color:#ffb3b3}
 .btn:disabled{opacity:.35;cursor:default}
 
 .spacer{flex:1}
