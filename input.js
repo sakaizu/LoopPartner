@@ -10,7 +10,7 @@ const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A'
 const inp = {
   ctx: null, stream: null, src: null, split: null, chan: null, monGain: null, analyser: null,
   buf: null, raf: 0,
-  monitor: false, tuner: false,
+  monitor: false, tuner: false, tunerMute: false,
   deviceId: '', channel: '0', channels: 1, volume: 100, ref: 440,
   hist: [],          // 최근 검출 주파수 (중앙값으로 흔들림 억제)
   lastHit: 0,        // 마지막으로 음을 잡은 시각(ms)
@@ -130,7 +130,7 @@ function inpRoute() {
 
 function inpApplyMonitorGain() {
   if (!inp.monGain) return;
-  const g = inp.monitor ? inp.volume / 100 : 0;
+  const g = inp.monitor && !inp.tunerMute ? inp.volume / 100 : 0;
   inp.monGain.gain.setTargetAtTime(g, inp.ctx.currentTime, 0.015);
 }
 
@@ -233,6 +233,10 @@ function inpRunUI() {
   $('btnMonitor').textContent = inp.monitor ? '■ 모니터 끄기' : '🎧 모니터';
   $('btnTuner').classList.toggle('active', inp.tuner);
   $('btnTuner').textContent = inp.tuner ? '■ 튜너 끄기' : '🎵 튜너';
+  $('btnTunerMute').classList.toggle('active', inp.tunerMute);
+  $('btnTunerMute').setAttribute('aria-pressed', String(inp.tunerMute));
+  $('btnTunerMute').textContent = inp.tunerMute ? '입력 음소거됨' : '튜너 음소거';
+  $('btnTunerMute').title = inp.tunerMute ? '튜너 입력 모니터 음소거 해제 (분석은 계속됩니다)' : '튜닝 중 입력 모니터 음소거 (분석은 계속됩니다)';
   $('tunerPanel').hidden = !inp.tuner;
 }
 
@@ -343,6 +347,11 @@ function inpLoop(now) {
 /* ── UI 연결 ── */
 $('btnMonitor').onclick = () => inpSetMonitor(!inp.monitor);
 $('btnTuner').onclick   = () => inpSetTuner(!inp.tuner);
+$('btnTunerMute').onclick = () => {
+  inp.tunerMute = !inp.tunerMute;
+  inpRunUI();
+  inpApplyMonitorGain();
+};
 
 $('inDevice').onchange = async (e) => {
   inp.deviceId = e.target.value;
