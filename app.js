@@ -1,12 +1,16 @@
 /* ============================================================
    LoopPartner — 연주 연습용 루프 플레이어
    - 음원 1개 임포트 → 파형 표시
-   - 루프 슬롯 10개 (슬롯 선택 후 파형 드래그로 구간 지정)
+   - LoopSet마다 루프 슬롯 10개
    - 선택 구간 무한 반복 + 음정 유지 속도 조절
    - 루프 구간은 .json 파일로 저장 / 불러오기 + 자동 저장
    ============================================================ */
 
 const SLOT_COUNT = 10;
+const createLoopSet = (index) => ({
+  name: `LoopSet ${index + 1}`,
+  loops: new Array(SLOT_COUNT).fill(null),
+});
 const COLORS = [
   '#4da3ff', '#ff5d5d', '#2fd0d0', '#b76bff', '#ff9f1c',
   '#9aa0a6', '#5ce06a', '#ffd93d', '#ff6fb5', '#6b7bff',
@@ -24,7 +28,9 @@ const state = {
   fileKey: '',
   duration: 0,
   peaks: null,                               // Float32Array [min,max, min,max, ...]
-  loops: new Array(SLOT_COUNT).fill(null),   // {start, end, name}
+  loopSets: [createLoopSet(0)],
+  activeLoopSet: 0,
+  get loops() { return this.loopSets[this.activeLoopSet].loops; },
   active: 0,
   loopEnabled: true,
   drag: null,                                // {mode:'new'|'edge', start, end}
@@ -172,7 +178,6 @@ wavePanel.addEventListener('auxclick',  (e) => { if (e.button === 1) e.preventDe
    ============================================================ */
 async function loadFile(file, opts = {}) {
   if (!file) return;
-  clearTimeout(autoSaveTimer);
   toast('디코딩 중…');
 
   if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
@@ -207,7 +212,8 @@ async function loadFile(file, opts = {}) {
   $('tTot').textContent = fmt(state.duration);
 
   // 루프 복원: ① 넘겨받은 데이터 ② 라이브러리의 같은 파일 ③ 브라우저 자동 저장
-  state.loops = new Array(SLOT_COUNT).fill(null);
+  state.loopSets = [createLoopSet(0)];
+  state.activeLoopSet = 0;
   state.active = 0;
 
   if (opts.data) {
@@ -235,6 +241,7 @@ async function loadFile(file, opts = {}) {
   }
 
   applyRate();
+  renderLoopSets();
   renderSlots();
   fitView();
   practiceName.disabled = false;
@@ -468,6 +475,42 @@ function drawOverlay() {
 /* ============================================================
    루프 슬롯 UI
    ============================================================ */
+function renderLoopSets() {
+  const select = $('loopSetSelect');
+  select.replaceChildren(...state.loopSets.map((set, i) => new Option(set.name, i)));
+  select.value = state.activeLoopSet;
+  for (const control of [select, $('btnAddLoopSet'), $('btnRenameLoopSet')]) {
+    control.disabled = !state.duration;
+  }
+}
+
+function selectLoopSet(index) {
+  state.activeLoopSet = index;
+  state.drag = null;
+  const first = state.loops.findIndex(Boolean);
+  if (first === -1) audio.pause();
+  state.active = Math.max(0, first);
+  renderLoopSets();
+  renderSlots();
+  selectSlot(state.active, true);
+  persist();
+}
+
+$('loopSetSelect').onchange = (event) => selectLoopSet(Number(event.target.value));
+$('btnAddLoopSet').onclick = () => {
+  const index = state.loopSets.length;
+  state.loopSets.push(createLoopSet(index));
+  selectLoopSet(index);
+};
+$('btnRenameLoopSet').onclick = () => {
+  const set = state.loopSets[state.activeLoopSet];
+  editName($('loopSetSelect'), set.name, 'LoopSet 이름', (name) => {
+    set.name = name || createLoopSet(state.activeLoopSet).name;
+    renderLoopSets();
+    persist();
+  });
+};
+
 function renderSlots() {
   slotsEl.innerHTML = '';
   state.loops.forEach((lp, i) => {
@@ -480,13 +523,18 @@ function renderSlots() {
 
     el.innerHTML =
       `<span class="dot"></span><span class="label">${escapeHtml(lp ? lp.name : `Loop ${i + 1}`)}</span>` +
-      (lp ? `<button class="clear" title="이 루프 지우기">✕</button>` : '');
+      (lp ? `<button type="button" class="rename" aria-label="루프 ${i + 1} 이름 변경" title="이름 변경">✎</button>
+             <button type="button" class="clear" aria-label="루프 ${i + 1} 삭제" title="이 루프 지우기">✕</button>` : '');
 
     el.addEventListener('click', (e) => {
-      if (e.target.classList.contains('clear')) { e.stopPropagation(); clearLoop(i); return; }
+      if (e.target.classList.contains('clear')) { clearLoop(i); return; }
+      if (e.target.classList.contains('rename')) { renameSlot(i, el); return; }
+      if (e.target.matches('input')) return;
       selectSlot(i, true);
     });
-    el.addEventListener('dblclick', () => renameSlot(i, el));
+    el.addEventListener('dblclick', (e) => {
+      if (!e.target.closest('button, input')) renameSlot(i, el);
+    });
     slotsEl.appendChild(el);
   });
 
@@ -503,23 +551,39 @@ function escapeHtml(s) {
 
 function renameSlot(i, el) {
   const lp = state.loops[i];
-  if (!lp) return;
   const label = el.querySelector('.label');
+  if (!lp || !label) return;
+  editName(label, lp.name, `루프 ${i + 1} 이름`, (name) => {
+    lp.name = name || `Loop ${i + 1}`;
+    persist();
+    label.textContent = lp.name;
+    el.title = `${lp.name}  ${fmt(lp.start)} → ${fmt(lp.end)}  (더블클릭: 이름 변경)`;
+    updateLoopInfo();
+  });
+}
+
+function editName(target, name, label, commit) {
+  if (target.hidden) return;
   const input = document.createElement('input');
   input.className = 'edit';
-  input.value = lp.name;
-  label.replaceWith(input);
+  input.setAttribute('aria-label', label);
+  input.value = name;
+  target.hidden = true;
+  target.after(input);
+  const finish = (save) => {
+    if (!input.isConnected) return;
+    const value = save ? input.value.trim() : name;
+    input.remove();
+    target.hidden = false;
+    if (value !== name) commit(value);
+  };
+  input.addEventListener('blur', () => finish(true), { once: true });
   input.focus();
   input.select();
-  const done = () => {
-    lp.name = input.value.trim() || `Loop ${i + 1}`;
-    persist();
-    renderSlots();
-  };
-  input.addEventListener('blur', done);
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') input.blur();
-    if (e.key === 'Escape') { input.value = lp.name; input.blur(); }
+    if (e.isComposing) return;
+    if (e.key === 'Enter') finish(true);
+    if (e.key === 'Escape') finish(false);
     e.stopPropagation();
   });
 }
@@ -532,7 +596,8 @@ function selectSlot(i, seek) {
     setLoopEnabled(true);
     revealLoop(lp);
   }
-  renderSlots();
+  [...slotsEl.children].forEach((el, index) => el.classList.toggle('active', index === i));
+  updateLoopInfo();
   drawWave();
 }
 
@@ -790,65 +855,86 @@ requestAnimationFrame(tick);
 function loopData() {
   return {
     app: 'LoopPartner',
-    version: 2,
+    version: 3,
     name: practiceName.value.trim() || state.fileName.replace(/\.[^.]+$/, '').slice(0, 200) || state.fileName.slice(0, 200),
     file: state.fileName,
     size: state.fileSize,
     duration: +state.duration.toFixed(3),
     rate: parseFloat($('rateNum').value),
     savedAt: new Date().toISOString(),
-    loops: state.loops.map((lp, i) => (lp ? {
-      slot: i + 1,
-      name: lp.name,
-      start: +lp.start.toFixed(3),
-      end: +lp.end.toFixed(3),
-    } : null)),
+    activeLoopSet: state.activeLoopSet,
+    loopSets: state.loopSets.map((set) => ({
+      name: set.name,
+      loops: set.loops.map((lp, i) => (lp ? {
+        slot: i + 1,
+        name: lp.name,
+        start: +lp.start.toFixed(3),
+        end: +lp.end.toFixed(3),
+      } : null)),
+    })),
   };
 }
 
 function applyLoopData(data) {
-  if (!data || !Array.isArray(data.loops)) throw new Error('형식 오류');
-  state.loops = new Array(SLOT_COUNT).fill(null);
-  data.loops.forEach((lp, i) => {
-    if (!lp) return;
-    const idx = (lp.slot ? lp.slot - 1 : i);
-    if (idx < 0 || idx >= SLOT_COUNT) return;
-    state.loops[idx] = {
-      start: +lp.start || 0,
-      end: +lp.end || 0,
-      name: lp.name || `Loop ${idx + 1}`,
-    };
+  const sets = data?.loopSets ?? (Array.isArray(data?.loops) ? [{ loops: data.loops }] : null);
+  if (!Array.isArray(sets) || !sets.length) throw new Error('형식 오류');
+
+  state.loopSets = sets.map((saved, index) => {
+    if (!Array.isArray(saved?.loops)) throw new Error('형식 오류');
+    const set = createLoopSet(index);
+    if (typeof saved.name === 'string' && saved.name.trim()) set.name = saved.name.trim();
+    saved.loops.forEach((lp, i) => {
+      if (!lp) return;
+      const idx = lp.slot ? lp.slot - 1 : i;
+      if (!Number.isInteger(idx) || idx < 0 || idx >= SLOT_COUNT) return;
+      set.loops[idx] = {
+        start: +lp.start || 0,
+        end: +lp.end || 0,
+        name: lp.name || `Loop ${idx + 1}`,
+      };
+    });
+    return set;
   });
+  const active = data.activeLoopSet;
+  state.activeLoopSet = Number.isInteger(active) && active >= 0 && active < sets.length ? active : 0;
+  state.active = Math.max(0, state.loops.findIndex(Boolean));
   if (data.rate) {
     $('rateNum').value = data.rate;
     $('rateRange').value = clamp(data.rate, 25, 150);
     applyRate();
   }
+  renderLoopSets();
   renderSlots();
   drawWave();
 }
 
-let autoSaveTimer = null;
+const autoSaveTimers = new Map();
 let savedPracticeName = '';
 
 function persist() {
   if (!state.fileKey) return;
-  try { localStorage.setItem(state.fileKey, JSON.stringify(loopData())); } catch { /* 용량 초과 무시 */ }
+  const meta = loopData();
+  try { localStorage.setItem(state.fileKey, JSON.stringify(meta)); } catch { /* 용량 초과 무시 */ }
 
   // 이미 라이브러리에 있는 프로젝트면 루프 변경을 자동으로 반영
   if (state.serverOk && state.projectId) {
-    clearTimeout(autoSaveTimer);
     const id = state.projectId;
-    autoSaveTimer = setTimeout(() => {
-      if (state.projectId !== id) return;
-      const meta = loopData();
-      delete meta.name;
+    delete meta.name;
+    const body = JSON.stringify(meta);
+    clearTimeout(autoSaveTimers.get(id));
+    const timer = setTimeout(() => {
       apiCall('/' + encodeURIComponent(id), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(meta),
-      }).then(() => markDirty(practiceName.value !== savedPracticeName)).catch(() => markDirty(true));
+        body,
+      }).then(() => finish(false), () => finish(true));
     }, 700);
+    autoSaveTimers.set(id, timer);
+    function finish(dirty) {
+      if (autoSaveTimers.get(id) !== timer) return;
+      autoSaveTimers.delete(id);
+      if (state.projectId === id) markDirty(dirty || practiceName.value !== savedPracticeName);
+    }
   } else {
     markDirty(true);
   }
@@ -877,7 +963,8 @@ async function libraryFetch(url, opts = {}, bindLibrary = true) {
 
 function setLibraryDir(dir) {
   if (state.libDir && state.libDir !== dir) {
-    clearTimeout(autoSaveTimer);
+    for (const timer of autoSaveTimers.values()) clearTimeout(timer);
+    autoSaveTimers.clear();
     state.projectId = null;
     markDirty(true);
   }
@@ -1139,7 +1226,7 @@ async function renderLibrary() {
     el.innerHTML =
       `<div class="main">
          <div class="nm">${escapeHtml(p.name || p.id)}</div>
-         <div class="meta">루프 ${p.loopCount}개 · ${fmt(p.duration)} · ${p.rate}% · ${mb} · ${date}</div>
+         <div class="meta">LoopSet ${p.loopSetCount ?? 1}개 · 루프 ${p.loopCount}개 · ${fmt(p.duration)} · ${p.rate}% · ${mb} · ${date}</div>
        </div>
        <div class="chips">${
          (p.slots || []).map((s) => `<span class="chip" style="background:${COLORS[s] || '#666'}"></span>`).join('')
@@ -1251,7 +1338,8 @@ async function importLoopFile(file) {
    키보드 단축키
    ============================================================ */
 document.addEventListener('keydown', (e) => {
-  if (importDialog.open || youtubeDialog.open || libraryEdit.open || e.target.tagName === 'INPUT') return;
+  if (importDialog.open || youtubeDialog.open || libraryEdit.open) return;
+  if (e.target.matches('input, select') || (e.key === ' ' && e.target.matches('button'))) return;
   const k = e.key;
 
   // ⌘S 저장 · ⌘O 라이브러리
@@ -1459,6 +1547,7 @@ metroRenderDots();
 metroUpdateEff();
 
 /* ── 초기화 ── */
+renderLoopSets();
 renderSlots();
 setLoopEnabled(true);
 markDirty(false);

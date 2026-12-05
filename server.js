@@ -421,6 +421,14 @@ async function api(req, res, pathname, query) {
       if (!d.isDirectory()) continue;
       const p = await readProject(d.name);
       if (!p) continue;
+      const sets = Array.isArray(p.loopSets) && p.loopSets.length ? p.loopSets : [{ loops: p.loops }];
+      const slots = sets.flatMap((set) =>
+        (Array.isArray(set?.loops) ? set.loops : []).flatMap((loop, i) => {
+          if (!loop) return [];
+          const slot = loop.slot ? loop.slot - 1 : i;
+          return Number.isInteger(slot) && slot >= 0 && slot < 10 ? [slot] : [];
+        })
+      );
       list.push({
         id: d.name,
         name: p.name || d.name,
@@ -430,8 +438,9 @@ async function api(req, res, pathname, query) {
         rate: p.rate || 100,
         savedAt: p.savedAt || '',
         hasAudio: !!p.audio,
-        loopCount: (p.loops || []).filter(Boolean).length,
-        slots: (p.loops || []).map((l, i) => (l ? (l.slot ? l.slot - 1 : i) : -1)).filter((i) => i >= 0),
+        loopSetCount: sets.length,
+        loopCount: slots.length,
+        slots: [...new Set(slots)],
       });
     }
     list.sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)));

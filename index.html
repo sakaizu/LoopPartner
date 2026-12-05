@@ -147,11 +147,13 @@
     <button class="btn" id="btnLibrary" title="저장된 연습 목록 열기 (⌘O)">📚 라이브러리</button>
   </footer>
 
-  <!-- ───────────────── 루프 슬롯 10개 ───────────────── -->
+  <!-- ───────────────── LoopSet 및 루프 슬롯 ───────────────── -->
   <section class="loopbar">
     <div class="loopbar-head">
-      <span>Saved Loops</span>
-      <span class="hint">슬롯 선택 → 파형에서 드래그하면 구간 지정 &nbsp;·&nbsp; 휠: 확대/축소 &nbsp;·&nbsp; 휠버튼 드래그: 패닝</span>
+      <label for="loopSetSelect">LoopSet</label>
+      <select class="btn" id="loopSetSelect"></select>
+      <button class="btn" type="button" id="btnRenameLoopSet">이름 변경</button>
+      <button class="btn" type="button" id="btnAddLoopSet">+ LoopSet</button>
       <span class="count" id="loopCount">0 / 10</span>
     </div>
     <div class="slots" id="slots"></div>

@@ -126,14 +126,15 @@ body{
   background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 12px;
 }
 .loopbar-head{
-  display:flex;align-items:center;gap:10px;margin-bottom:8px;
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;
   font-size:11px;font-weight:600;color:#bbb;
 }
-.loopbar-head .hint{color:var(--dim);font-weight:400}
 .loopbar-head .count{margin-left:auto;color:var(--dim);font-weight:400}
+.loopbar-head select,.loopbar-head .edit{width:clamp(120px,25vw,240px)}
+.loopbar-head select[hidden]{display:none}
 
-.slots{display:grid;grid-template-columns:repeat(10,1fr);gap:7px}
-@media (max-width:900px){.slots{grid-template-columns:repeat(5,1fr)}}
+.slots{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:7px}
+@media (max-width:900px){.slots{grid-template-columns:repeat(5,minmax(0,1fr))}}
 
 .slot{
   position:relative;display:flex;align-items:center;gap:6px;
@@ -152,17 +153,22 @@ body{
 .slot.active{background:var(--c);border-color:var(--c)}
 .slot.active .label{color:#111;font-weight:700}
 .slot.active .dot{background:#111}
-.slot .clear{
-  position:absolute;right:3px;top:50%;transform:translateY(-50%);
+.slot .rename,.slot .clear{
+  position:absolute;top:50%;transform:translateY(-50%);
   width:16px;height:16px;border-radius:50%;border:0;
-  background:rgba(0,0,0,.55);color:#fff;font-size:10px;line-height:1;
-  display:none;place-items:center;cursor:pointer;padding:0;
+  background:#282828;color:#fff;font-size:11px;line-height:1;
+  opacity:0;pointer-events:none;display:grid;place-items:center;cursor:pointer;padding:0;
 }
-.slot.filled:hover .clear{display:grid}
-.slot .edit{
-  width:100%;background:#000;border:1px solid var(--accent);border-radius:4px;
-  color:#fff;font-size:11.5px;padding:1px 4px;outline:none;
+.slot .rename{right:22px}
+.slot .clear{right:3px}
+.slot:is(:hover,:focus-within) :is(.rename,.clear){opacity:1;pointer-events:auto}
+.slot.filled:is(:hover,:focus-within):not(:has(.edit)){padding-right:40px}
+.slot:has(.edit) :is(.rename,.clear){display:none}
+.loopbar .edit{
+  min-width:0;background:#000;border:1px solid var(--accent);border-radius:4px;
+  color:#fff;font-size:11.5px;padding:4px;outline:none;
 }
+.slot .edit{width:100%}
 
 /* ── 토스트 ── */
 /* ── 서버/저장 위치 표시 ── */
