@@ -176,6 +176,7 @@ async function loadFile(file, opts = {}) {
   if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
   state.objectUrl = URL.createObjectURL(file);
   audio.src = state.objectUrl;
+  midi.loadCues([]);
 
   state.fileName  = file.name;
   state.fileSize  = file.size;
@@ -206,6 +207,7 @@ async function loadFile(file, opts = {}) {
   // 루프 복원: ① 넘겨받은 데이터 ② 라이브러리의 같은 파일 ③ 브라우저 자동 저장
   state.loops = new Array(SLOT_COUNT).fill(null);
   state.active = 0;
+  midi.loadCues([]);
 
   if (opts.data) {
     applyLoopData(opts.data);
@@ -758,7 +760,12 @@ audio.addEventListener('pause', () => { $('btnPlay').textContent = '▶'; });
 function tick() {
   if (state.duration) {
     const lp = state.loops[state.active];
-    if (state.loopEnabled && lp && !audio.paused && audio.currentTime >= lp.end - 0.015) {
+    const time = audio.currentTime;
+    const looping = state.loopEnabled && lp;
+    const wrapping = looping && !audio.paused && !audio.seeking && time >= lp.end - 0.015;
+    // The player wraps slightly early, so finish the outgoing cue range first.
+    midi.advance(wrapping ? lp.end : time);
+    if (wrapping) {
       audio.currentTime = lp.start;
     }
     // 확대 상태에서 재생헤드가 화면을 벗어나면 따라간다
@@ -786,6 +793,7 @@ function loopData() {
     duration: +state.duration.toFixed(3),
     rate: parseFloat($('rateNum').value),
     savedAt: new Date().toISOString(),
+    midiCues: midi.cues,
     loops: state.loops.map((lp, i) => (lp ? {
       slot: i + 1,
       name: lp.name,
@@ -797,6 +805,7 @@ function loopData() {
 
 function applyLoopData(data) {
   if (!data || !Array.isArray(data.loops)) throw new Error('형식 오류');
+  midi.loadCues(data.midiCues);
   state.loops = new Array(SLOT_COUNT).fill(null);
   data.loops.forEach((lp, i) => {
     if (!lp) return;

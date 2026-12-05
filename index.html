@@ -77,6 +77,43 @@
     </div>
   </section>
 
+  <section class="midibar" aria-label="MIDI 출력">
+    <div class="midi-toolbar">
+      <button class="btn" id="midiConnect">MIDI 출력 연결</button>
+      <select id="midiOutput" aria-label="MIDI 출력 장치" disabled></select>
+      <span id="midiStatus" role="status"></span>
+    </div>
+    <details>
+      <summary>MIDI 출력 프리셋</summary>
+      <div class="midi-grid" id="midiPads"></div>
+      <form id="midiPreset">
+        <label>패드 <select id="midiPadIndex"></select></label>
+        <label>이름 <input id="midiName" maxlength="40" size="12"></label>
+        <label>메시지 <select id="midiType">
+          <option value="cc">Control Change</option>
+          <option value="program">Program Change</option>
+          <option value="noteOn">Note On</option>
+          <option value="noteOff">Note Off</option>
+        </select></label>
+        <label>채널 <input id="midiChannel" class="num" type="number" min="1" max="16" value="1" required></label>
+        <label>번호 <input id="midiNumber" class="num" type="number" min="0" max="127" value="0" required></label>
+        <label id="midiValueLabel">값 <input id="midiValue" class="num" type="number" min="0" max="127" value="127" required></label>
+        <button class="btn" type="submit">프리셋 저장</button>
+        <button class="btn" type="button" id="midiClearPad">비우기</button>
+      </form>
+    </details>
+    <details>
+      <summary>MIDI 재생 큐 <span id="midiCueCount"></span></summary>
+      <form id="midiCueForm">
+        <label>시간(초) <input id="midiCueTime" class="num" type="number" min="0" step="0.001" value="0" required></label>
+        <button class="btn" type="button" id="midiCurrentTime">현재 위치</button>
+        <label>프리셋 <select id="midiCuePreset"></select></label>
+        <button class="btn" id="midiAddCue" type="submit" disabled>큐 추가</button>
+      </form>
+      <ul id="midiCues"></ul>
+    </details>
+  </section>
+
   <!-- ───────────────── 메트로놈 ───────────────── -->
   <section class="metrobar">
     <span class="metro-title">♩ 메트로놈</span>
@@ -184,6 +221,7 @@
 <audio id="audio" preload="auto"></audio>
 
   <script src="app.js"></script>
+  <script src="midi.js"></script>
   <script src="input.js"></script>
 </body>
 </html>

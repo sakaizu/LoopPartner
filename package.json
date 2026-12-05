@@ -36,6 +36,7 @@
       "index.html",
       "app.js",
       "input.js",
+      "midi.js",
       "styles.css"
     ],
     "asar": true

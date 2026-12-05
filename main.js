@@ -41,16 +41,23 @@ function waitForServer() {
   });
 }
 
-/** 오디오 입력(마이크) 권한 — 우리 로컬 서버 페이지에만 허용하고, macOS 에서는 시스템 권한 창을 띄운다 */
+/** 오디오 입력과 MIDI 권한은 내장 서버 출처에 한해 허용한다. */
 function setupMediaPermissions() {
   const origin = `http://localhost:${PORT}`;
-  const isOurs = (url) => typeof url === 'string' && url.startsWith(origin);
+  const isOurs = (url) => {
+    try { return new URL(url).origin === origin; }
+    catch { return false; }
+  };
 
+  // Electron 33의 Chromium은 sysex: false 요청도 midiSysex 권한으로 전달한다.
+  const isMidi = (permission) => permission === 'midi' || permission === 'midiSysex';
   session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
-    permission === 'media' && isOurs(requestingOrigin));
+    (permission === 'media' || isMidi(permission)) && isOurs(requestingOrigin));
 
   session.defaultSession.setPermissionRequestHandler(async (wc, permission, callback, details) => {
-    if (permission !== 'media' || !isOurs(details.requestingUrl || wc.getURL())) return callback(false);
+    if (!isOurs(details.requestingUrl || wc?.getURL())) return callback(false);
+    if (isMidi(permission)) return callback(details.isMainFrame);
+    if (permission !== 'media') return callback(false);
     if (process.platform !== 'darwin') return callback(true);
     try {
       const wantsAudio = !details.mediaTypes || details.mediaTypes.includes('audio');
