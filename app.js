@@ -766,11 +766,12 @@ wavePanel.addEventListener('drop', (e) => {
 /* ============================================================
    트랜스포트
    ============================================================ */
-function togglePlay() {
+function togglePlay(restartLoop = false) {
   if (!audio.src) return;
   if (audio.paused) {
     const lp = state.loops[state.active];
-    if (state.loopEnabled && lp && (audio.currentTime < lp.start || audio.currentTime >= lp.end - 0.01)) {
+    if (state.loopEnabled && lp &&
+        (restartLoop || audio.currentTime < lp.start || audio.currentTime >= lp.end - 0.01)) {
       audio.currentTime = lp.start;
     }
     audio.play();
@@ -790,7 +791,7 @@ function applyRate() {
 }
 
 fileInput.onchange     = (e) => e.target.files[0] && loadFile(e.target.files[0]);
-$('btnPlay').onclick   = togglePlay;
+$('btnPlay').onclick   = () => togglePlay();
 $('btnStop').onclick   = () => { audio.pause(); audio.currentTime = state.loops[state.active]?.start ?? 0; };
 $('btnPrev').onclick   = () => jumpLoop(-1);
 $('btnNext').onclick   = () => jumpLoop(1);
@@ -1339,7 +1340,7 @@ async function importLoopFile(file) {
    ============================================================ */
 document.addEventListener('keydown', (e) => {
   if (importDialog.open || youtubeDialog.open || libraryEdit.open) return;
-  if (e.target.matches('input, select') || (e.key === ' ' && e.target.matches('button'))) return;
+  if (e.target.matches('input, select') || (e.key === ' ' && e.target.matches('button:not(#btnPlay)'))) return;
   const k = e.key;
 
   // ⌘S 저장 · ⌘O 라이브러리
@@ -1353,7 +1354,7 @@ document.addEventListener('keydown', (e) => {
   const libOpen = !$('libModal').classList.contains('hidden');
   if (libOpen) { if (k === 'Escape') closeLibrary(); return; }
 
-  if (k === ' ')            { e.preventDefault(); togglePlay(); }
+  if (k === ' ')            { e.preventDefault(); togglePlay(true); }
   else if (k === 'Escape')  { $('btnStop').click(); }
   else if (/^[0-9]$/.test(k)) { selectSlot(k === '0' ? 9 : +k - 1, true); }
   else if (k === 'i' || k === 'I') $('btnIn').click();
