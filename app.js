@@ -40,6 +40,7 @@ const state = {
 
 /* ── DOM ──────────────────────────────────────────────── */
 const $ = (id) => document.getElementById(id);
+const practiceName = $('practiceName');
 const audio       = $('audio');
 const wavePanel   = $('wavePanel');
 const waveCanvas  = $('waveCanvas');
@@ -171,6 +172,7 @@ wavePanel.addEventListener('auxclick',  (e) => { if (e.button === 1) e.preventDe
    ============================================================ */
 async function loadFile(file, opts = {}) {
   if (!file) return;
+  clearTimeout(autoSaveTimer);
   toast('디코딩 중…');
 
   if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
@@ -182,7 +184,8 @@ async function loadFile(file, opts = {}) {
   state.fileBlob  = file;
   state.projectId = opts.projectId || null;
   state.fileKey   = `looppartner:${file.name}:${file.size}`;
-  $('fileName').textContent = file.name;
+  practiceName.value = file.name.replace(/\.[^.]+$/, '').slice(0, 200);
+  practiceName.disabled = true;
 
   try {
     const buf = await file.arrayBuffer();
@@ -209,16 +212,23 @@ async function loadFile(file, opts = {}) {
 
   if (opts.data) {
     applyLoopData(opts.data);
+    if (opts.data.name) practiceName.value = opts.data.name;
   } else {
     const match = await findInLibrary(file.name, file.size);
     if (match) {
       state.projectId = match.id;
       applyLoopData(match);
+      if (match.name) practiceName.value = match.name;
       toast(`라이브러리에서 "${match.name}" 루프를 불러왔습니다`);
     } else {
       const saved = localStorage.getItem(state.fileKey);
       if (saved) {
-        try { applyLoopData(JSON.parse(saved)); toast('저장된 루프를 복원했습니다'); }
+        try {
+          const data = JSON.parse(saved);
+          applyLoopData(data);
+          if (data.name) practiceName.value = data.name;
+          toast('저장된 루프를 복원했습니다');
+        }
         catch { /* 무시 */ }
       }
     }
@@ -227,6 +237,8 @@ async function loadFile(file, opts = {}) {
   applyRate();
   renderSlots();
   fitView();
+  practiceName.disabled = false;
+  savedPracticeName = practiceName.value;
   markDirty(false);
 }
 
@@ -712,7 +724,6 @@ function applyRate() {
   metroUpdateEff();
 }
 
-$('btnOpen').onclick   = () => fileInput.click();
 fileInput.onchange     = (e) => e.target.files[0] && loadFile(e.target.files[0]);
 $('btnPlay').onclick   = togglePlay;
 $('btnStop').onclick   = () => { audio.pause(); audio.currentTime = state.loops[state.active]?.start ?? 0; };
@@ -780,7 +791,7 @@ function loopData() {
   return {
     app: 'LoopPartner',
     version: 2,
-    name: state.fileName.replace(/\.[^.]+$/, ''),
+    name: practiceName.value.trim() || state.fileName.replace(/\.[^.]+$/, '').slice(0, 200) || state.fileName.slice(0, 200),
     file: state.fileName,
     size: state.fileSize,
     duration: +state.duration.toFixed(3),
@@ -818,6 +829,7 @@ function applyLoopData(data) {
 }
 
 let autoSaveTimer = null;
+let savedPracticeName = '';
 
 function persist() {
   if (!state.fileKey) return;
@@ -826,12 +838,16 @@ function persist() {
   // 이미 라이브러리에 있는 프로젝트면 루프 변경을 자동으로 반영
   if (state.serverOk && state.projectId) {
     clearTimeout(autoSaveTimer);
+    const id = state.projectId;
     autoSaveTimer = setTimeout(() => {
-      apiCall('/' + encodeURIComponent(state.projectId), {
+      if (state.projectId !== id) return;
+      const meta = loopData();
+      delete meta.name;
+      apiCall('/' + encodeURIComponent(id), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(loopData()),
-      }).then(() => markDirty(false)).catch(() => markDirty(true));
+        body: JSON.stringify(meta),
+      }).then(() => markDirty(practiceName.value !== savedPracticeName)).catch(() => markDirty(true));
     }, 700);
   } else {
     markDirty(true);
@@ -845,9 +861,28 @@ function persist() {
 const API = '/api/projects';
 
 async function apiCall(path, opts = {}) {
-  const res = await fetch(API + path, opts);
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  return libraryFetch(API + path, opts, !!path || !!opts.method);
+}
+
+async function libraryFetch(url, opts = {}, bindLibrary = true) {
+  const headers = new Headers(opts.headers);
+  if (bindLibrary && state.libDir) headers.set('X-LoopPartner-Library', encodeURIComponent(state.libDir));
+  const res = await fetch(url, { ...opts, headers });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error || `HTTP ${res.status}`);
+  }
   return res.headers.get('content-type')?.includes('json') ? res.json() : res;
+}
+
+function setLibraryDir(dir) {
+  if (state.libDir && state.libDir !== dir) {
+    clearTimeout(autoSaveTimer);
+    state.projectId = null;
+    markDirty(true);
+  }
+  state.libDir = dir;
+  updateServerUI();
 }
 
 /** 서버 상태 확인 — 실패해도 버튼을 영구히 막지 않고, 누를 때마다 다시 확인한다 */
@@ -855,7 +890,7 @@ async function checkServer() {
   try {
     const info = await apiCall('');
     state.serverOk = true;
-    state.libDir   = info.dir || 'PracticeFiles';
+    setLibraryDir(info.dir || 'PracticeFiles');
   } catch {
     state.serverOk = false;
   }
@@ -867,14 +902,14 @@ function updateServerUI() {
   const el = $('srvStatus');
   el.classList.toggle('off', !state.serverOk);
   if (state.serverOk) {
-    const short = state.libDir.split('/').slice(-2).join('/');
-    el.textContent = `● ${short}`;
-    el.title = `저장 위치: ${state.libDir}`;
+    el.textContent = '● 저장 가능';
+    el.title = '라이브러리에 저장할 수 있습니다';
   } else {
     el.textContent = '● 저장 불가 — 눌러서 다시 확인';
     el.title = '터미널에서 `node server.js` 를 실행한 뒤 http://localhost:4178 로 접속하세요';
   }
-  $('libPath').textContent = state.serverOk ? state.libDir : 'PracticeFiles/';
+  const libPath = $('libPath');
+  libPath.title = libPath.textContent = state.serverOk ? state.libDir : 'PracticeFiles/';
 }
 
 function offlineHint() {
@@ -896,7 +931,11 @@ window.addEventListener('focus', () => { if (!state.serverOk) checkServer(); });
 
 async function listProjects() {
   if (!state.serverOk) return [];
-  try { return (await apiCall('')).projects; } catch { return []; }
+  try {
+    const { dir, projects } = await apiCall('');
+    setLibraryDir(dir);
+    return projects;
+  } catch { return []; }
 }
 
 /** 같은 음원(파일명 + 크기)이 이미 라이브러리에 있는지 */
@@ -910,14 +949,24 @@ function markDirty(on = true) {
   $('btnSave').classList.toggle('dirty', state.dirty);
   $('btnSave').textContent = state.dirty ? '💾 저장 *' : '💾 저장';
 }
+practiceName.addEventListener('input', () => markDirty(true));
+practiceName.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's')) {
+    e.preventDefault();
+    saveProject();
+  }
+});
 
 /** 음원 + 루프를 라이브러리에 저장. 이미 저장된 프로젝트면 루프만 갱신 */
+let savingProject = false;
 async function saveProject() {
   if (!state.fileName) return toast('먼저 음원을 열어주세요');
-  if (!await ensureServer()) return;
-
-  const meta = loopData();
+  if (savingProject || practiceName.disabled) return;
+  savingProject = true;
   try {
+    if (!await ensureServer()) return;
+    const meta = loopData();
+    const draft = practiceName.value;
     if (state.projectId) {
       await apiCall('/' + encodeURIComponent(state.projectId), {
         method: 'PUT',
@@ -941,10 +990,15 @@ async function saveProject() {
       state.projectId = id;
       toast(`library/${id} 에 저장했습니다`);
     }
-    markDirty(false);
+    savedPracticeName = meta.name;
+    if (practiceName.value === draft) practiceName.value = meta.name;
+    try { localStorage.setItem(state.fileKey, JSON.stringify(meta)); } catch { /* 용량 초과 무시 */ }
+    markDirty(practiceName.value !== savedPracticeName);
   } catch (err) {
     console.error(err);
     toast('저장 실패: ' + err.message);
+  } finally {
+    savingProject = false;
   }
 }
 
@@ -953,8 +1007,7 @@ async function openProject(id) {
   try {
     toast('불러오는 중…');
     const proj = await apiCall('/' + encodeURIComponent(id));
-    const res  = await fetch(`${API}/${encodeURIComponent(id)}/audio`);
-    if (!res.ok) throw new Error('음원 파일이 없습니다');
+    const res = await libraryFetch(`${API}/${encodeURIComponent(id)}/audio`);
     const blob = await res.blob();
     const file = new File([blob], proj.file || 'audio', { type: blob.type });
     await loadFile(file, { projectId: id, data: proj });
@@ -975,6 +1028,81 @@ async function deleteProject(id, name) {
     toast('삭제했습니다');
   } catch (err) { toast('삭제 실패: ' + err.message); }
 }
+
+const libraryEdit = $('libraryEdit');
+const libraryEditValue = $('libraryEditValue');
+const libraryEditSave = $('libraryEditSave');
+let applyLibraryEdit;
+
+function editLibrary(title, label, value, maxLength, apply) {
+  $('libraryEditTitle').textContent = title;
+  $('libraryEditLabel').textContent = label;
+  $('libraryEditStatus').textContent = '';
+  libraryEditValue.value = value;
+  libraryEditValue.maxLength = maxLength;
+  applyLibraryEdit = apply;
+  libraryEdit.showModal();
+  libraryEditValue.select();
+}
+
+$('libraryEditClose').onclick = () => libraryEdit.close();
+libraryEdit.addEventListener('cancel', (e) => {
+  if (libraryEditSave.disabled) e.preventDefault();
+});
+$('libraryEditForm').onsubmit = async (e) => {
+  e.preventDefault();
+  if (libraryEditSave.disabled) return;
+  const value = libraryEditValue.value.trim();
+  if (!value) return void ($('libraryEditStatus').textContent = '값을 입력해 주세요.');
+  libraryEditSave.disabled = $('libraryEditClose').disabled = true;
+  try {
+    await applyLibraryEdit(value);
+    libraryEdit.close();
+  } catch (err) {
+    $('libraryEditStatus').textContent = err.message;
+  } finally {
+    libraryEditSave.disabled = $('libraryEditClose').disabled = false;
+  }
+};
+
+function renameProject(project) {
+  editLibrary('연습 이름 변경', '연습 이름', project.name, 200, async (name) => {
+    if (name === project.name) return;
+    await apiCall('/' + encodeURIComponent(project.id), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    if (state.projectId === project.id) {
+      practiceName.value = savedPracticeName = name;
+    }
+    await renderLibrary();
+    toast('연습 이름을 변경했습니다');
+  });
+}
+
+$('libFolder').onclick = async () => {
+  if (!await ensureServer()) return;
+  editLibrary('연습 라이브러리 폴더 변경', '폴더의 절대 경로', state.libDir, 4096, async (dir) => {
+    if (dir === state.libDir) return;
+    if (savingProject) throw new Error('저장이 끝나면 다시 시도해 주세요.');
+    const result = await libraryFetch('/api/library', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dir }),
+    }, false);
+    setLibraryDir(result.dir);
+    await renderLibrary();
+    toast('연습 라이브러리 폴더를 변경했습니다');
+  });
+};
+
+$('libFinder').onclick = async () => {
+  if (!await ensureServer()) return;
+  try {
+    await libraryFetch('/api/library/open', { method: 'POST' });
+  } catch (err) { toast(err.message, 5000); }
+};
 
 async function renderLibrary() {
   const list = $('libList');
@@ -1016,10 +1144,12 @@ async function renderLibrary() {
        <div class="chips">${
          (p.slots || []).map((s) => `<span class="chip" style="background:${COLORS[s] || '#666'}"></span>`).join('')
        }</div>
+       <button class="btn rename">이름 변경</button>
        <button class="del">삭제</button>`;
 
     el.addEventListener('click', (e) => {
       if (e.target.classList.contains('del')) { e.stopPropagation(); deleteProject(p.id, p.name); return; }
+      if (e.target.classList.contains('rename')) { renameProject(p); return; }
       openProject(p.id);
     });
     list.appendChild(el);
@@ -1037,6 +1167,58 @@ $('btnSave').onclick    = saveProject;
 $('btnLibrary').onclick = openLibrary;
 $('libClose').onclick   = closeLibrary;
 $('libModal').addEventListener('click', (e) => { if (e.target.id === 'libModal') closeLibrary(); });
+
+const youtubeDialog = $('youtubeDialog');
+const youtubeForm = $('youtubeForm');
+const youtubeSubmit = $('youtubeSubmit');
+const youtubeClose = $('youtubeClose');
+const youtubeStatus = $('youtubeStatus');
+const importDialog = $('importDialog');
+
+$('btnOpen').onclick = () => importDialog.showModal();
+$('importClose').onclick = () => importDialog.close();
+$('importFile').onclick = () => {
+  importDialog.close();
+  fileInput.click();
+};
+$('importYouTube').onclick = () => {
+  importDialog.close();
+  youtubeStatus.textContent = '';
+  youtubeDialog.showModal();
+};
+youtubeClose.onclick = () => youtubeDialog.close();
+youtubeDialog.addEventListener('cancel', (e) => {
+  if (youtubeSubmit.disabled) e.preventDefault();
+});
+youtubeForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (youtubeSubmit.disabled) return;
+  youtubeSubmit.disabled = youtubeClose.disabled = true;
+  youtubeStatus.textContent = '음원을 가져오는 중…';
+  try {
+    if (location.protocol === 'file:') throw new Error(offlineHint());
+    const result = await libraryFetch('/api/import/youtube', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: $('youtubeUrl').value,
+        authorized: $('youtubeAuthorized').checked,
+        name: $('youtubeName').value,
+      }),
+    });
+    youtubeForm.reset();
+    youtubeDialog.close();
+    const summary = result.ids
+      ? `재생목록에서 ${result.ids.length}곡을 추가했습니다${result.failed ? ` · ${result.failed}곡 실패` : ''}`
+      : '연습 라이브러리에 YouTube 음원을 추가했습니다';
+    toast(summary, result.failed ? 6000 : undefined);
+    await openLibrary();
+  } catch (err) {
+    youtubeStatus.textContent = `가져오기 실패 · ${err.message}`;
+  } finally {
+    youtubeSubmit.disabled = youtubeClose.disabled = false;
+  }
+});
 
 checkServer();
 
@@ -1069,7 +1251,7 @@ async function importLoopFile(file) {
    키보드 단축키
    ============================================================ */
 document.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT') return;
+  if (importDialog.open || youtubeDialog.open || libraryEdit.open || e.target.tagName === 'INPUT') return;
   const k = e.key;
 
   // ⌘S 저장 · ⌘O 라이브러리
