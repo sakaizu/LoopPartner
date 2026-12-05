@@ -58,6 +58,110 @@ const fileInput   = $('fileInput');
 const loopInput   = $('loopInput');
 const slotsEl     = $('slots');
 
+/* ── 연습 시간 ───────────────────────────────────────── */
+const practiceTimeLabel = $('practiceTime');
+const practiceCheckpoints = new Set();
+let practiceTime = null;
+let playbackStartedAt = null;
+
+function formatPracticeTime(ms = 0) {
+  const seconds = Math.floor(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return `연습 시간 ${hours ? hours + '시간 ' : ''}${minutes}분 ${seconds % 60}초`;
+}
+
+function renderPracticeTime() {
+  practiceTimeLabel.hidden = !practiceTime;
+  if (!practiceTime) return;
+  const elapsed = practiceTime.elapsedMs + (playbackStartedAt === null ? 0 : performance.now() - playbackStartedAt);
+  const label = formatPracticeTime(practiceTime.baseMs + elapsed);
+  if (practiceTimeLabel.textContent !== label) practiceTimeLabel.textContent = label;
+  const row = $('libList').querySelector('.current');
+  if (row && row.dataset.projectId === practiceTime.id) {
+    const time = row.querySelector('.practice-time');
+    if (time.textContent !== label) time.textContent = label;
+  }
+}
+
+function beginPracticeTime(project) {
+  practiceTime = {
+    id: project?.id, dir: state.libDir, baseMs: project?.practiceMs || 0,
+    session: Array.from(crypto.getRandomValues(new Uint8Array(18)), (n) => n.toString(16).padStart(2, '0')).join(''),
+    elapsedMs: 0, savedMs: 0, sentMs: 0, request: null,
+  };
+  renderPracticeTime();
+}
+
+function checkpointPlayback() {
+  if (playbackStartedAt === null) return;
+  const now = performance.now();
+  practiceTime.elapsedMs += now - playbackStartedAt;
+  playbackStartedAt = now;
+}
+
+function startPracticePlayback() {
+  if (!practiceTime || audio.paused || audio.seeking || audio.readyState < 3) return;
+  playbackStartedAt ??= performance.now();
+}
+
+function stopPracticePlayback() {
+  checkpointPlayback();
+  playbackStartedAt = null;
+}
+
+function addRecordingPracticeTime(ms) {
+  if (practiceTime) practiceTime.elapsedMs += ms;
+}
+
+async function flushPracticeTime() {
+  checkpointPlayback();
+  renderPracticeTime();
+  if (practiceTime?.id && Math.floor(practiceTime.elapsedMs) > practiceTime.savedMs) {
+    practiceCheckpoints.add(practiceTime);
+  }
+  await Promise.all([...practiceCheckpoints].map((entry) => {
+    if (entry.dir !== state.libDir) return;
+    const elapsedMs = Math.floor(entry.elapsedMs);
+    if (entry.request && elapsedMs === entry.sentMs) return entry.request;
+    entry.sentMs = elapsedMs;
+    const request = apiCall('/' + encodeURIComponent(entry.id) + '/practice-time', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session: entry.session, elapsedMs }),
+      keepalive: true,
+    }).then((result) => {
+      if (result.elapsedMs >= entry.savedMs) {
+        entry.savedMs = result.elapsedMs;
+        entry.baseMs = result.practiceMs - result.elapsedMs;
+      }
+      if (Math.floor(entry.elapsedMs) <= entry.savedMs) practiceCheckpoints.delete(entry);
+    }).catch(() => {
+      // Retry the same cumulative checkpoint when the library is reachable again.
+    }).finally(() => {
+      if (entry.request === request) entry.request = null;
+    });
+    entry.request = request;
+    return request;
+  }));
+  renderPracticeTime();
+}
+
+audio.addEventListener('playing', startPracticePlayback);
+audio.addEventListener('seeked', startPracticePlayback);
+for (const event of ['waiting', 'seeking', 'pause', 'ended', 'emptied', 'error']) {
+  audio.addEventListener(event, () => {
+    stopPracticePlayback();
+    if (event === 'pause' || event === 'ended') void flushPracticeTime();
+  });
+}
+setInterval(renderPracticeTime, 250);
+setInterval(flushPracticeTime, 10000);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) void flushPracticeTime();
+});
+window.addEventListener('pagehide', () => void flushPracticeTime());
+
 /* ── 유틸 ─────────────────────────────────────────────── */
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
@@ -180,6 +284,9 @@ wavePanel.addEventListener('auxclick',  (e) => { if (e.button === 1) e.preventDe
 async function loadFile(file, opts = {}) {
   if (!file) return null;
   if ((recordingHasChanges() || recordingTake) && !confirm('저장하지 않은 기타 녹음이 있습니다. 다른 음원을 열까요?')) return null;
+  stopPracticePlayback();
+  void flushPracticeTime();
+  beginPracticeTime(opts.data);
   resetRecordingTrack();
   practiceName.disabled = true;
   setTranspose(0);
@@ -224,10 +331,15 @@ async function loadFile(file, opts = {}) {
   state.activeLoopSet = 0;
   state.active = 0;
 
-  const project = opts.data || await findInLibrary(file.name, file.size);
+  const project = opts.data
+    ? (opts.dir === state.libDir ? opts.data : null)
+    : await findInLibrary(file.name, file.size);
   if (state.objectUrl !== source) return null;
   if (project) {
     state.projectId = project.id;
+    practiceTime.id = project.id;
+    practiceTime.dir = state.libDir;
+    practiceTime.baseMs = project.practiceMs || 0;
     applyLoopData(project);
     if (project.name) practiceName.value = project.name;
     if (!opts.data) toast(`라이브러리에서 "${project.name}" 연습을 불러왔습니다`);
@@ -1122,7 +1234,10 @@ async function listProjects() {
 /** 같은 음원(파일명 + 크기)이 이미 라이브러리에 있는지 */
 async function findInLibrary(name, size) {
   const hit = (await listProjects()).find((p) => p.file === name && p.size === size);
-  return hit ? apiCall('/' + encodeURIComponent(hit.id)).catch(() => null) : null;
+  if (!hit) return null;
+  const dir = state.libDir;
+  const project = await apiCall('/' + encodeURIComponent(hit.id)).catch(() => null);
+  return dir === state.libDir ? project : null;
 }
 
 function markDirty(on = true) {
@@ -1132,7 +1247,13 @@ function markDirty(on = true) {
   $('btnSave').textContent = state.dirty ? '💾 저장 *' : '💾 저장';
 }
 
-function detachLibraryProject() {
+function detachLibraryProject({ deleted = false } = {}) {
+  if (practiceTime?.id) {
+    stopPracticePlayback();
+    if (!deleted) void flushPracticeTime();
+    beginPracticeTime();
+    startPracticePlayback();
+  }
   state.projectId = null;
   if (recordingClips.length) savedRecordingClips = null;
   markDirty(true);
@@ -1180,9 +1301,11 @@ async function saveProject() {
       });
       if (state.objectUrl !== source || state.libDir !== dir) return;
       state.projectId = id;
+      practiceTime.id = id;
+      practiceTime.dir = dir;
     }
     if (state.objectUrl !== source || state.libDir !== dir) return;
-    await saveRecordingTrack(state.projectId);
+    await Promise.all([saveRecordingTrack(state.projectId), flushPracticeTime()]);
     if (state.objectUrl !== source || state.libDir !== dir) return;
     savedPracticeName = meta.name;
     if (practiceName.value === draft) practiceName.value = meta.name;
@@ -1201,11 +1324,16 @@ async function saveProject() {
 async function openProject(id) {
   try {
     toast('불러오는 중…');
+    const dir = state.libDir;
+    await flushPracticeTime();
+    if (dir !== state.libDir) return;
     const proj = await apiCall('/' + encodeURIComponent(id));
+    if (dir !== state.libDir) return;
     const res = await libraryFetch(`${API}/${encodeURIComponent(id)}/audio`);
     const blob = await res.blob();
+    if (dir !== state.libDir) return;
     const file = new File([blob], proj.file || 'audio', { type: blob.type });
-    const restored = await loadFile(file, { projectId: id, data: proj });
+    const restored = await loadFile(file, { projectId: id, data: proj, dir });
     if (restored === null) return;
     closeLibrary();
     if (restored) toast(`"${proj.name || id}" 불러옴`);
@@ -1219,7 +1347,10 @@ async function deleteProject(id, name) {
   if (!confirm(`"${name}" 을(를) 음원까지 삭제할까요?\n(library/${id} 폴더가 지워집니다)`)) return;
   try {
     await apiCall('/' + encodeURIComponent(id), { method: 'DELETE' });
-    if (state.projectId === id) detachLibraryProject();
+    for (const entry of practiceCheckpoints) {
+      if (entry.id === id && entry.dir === state.libDir) practiceCheckpoints.delete(entry);
+    }
+    if (state.projectId === id) detachLibraryProject({ deleted: true });
     renderLibrary();
     toast('삭제했습니다');
   } catch (err) { toast('삭제 실패: ' + err.message); }
@@ -1281,7 +1412,8 @@ $('libFolder').onclick = async () => {
   if (!await ensureServer()) return;
   editLibrary('연습 라이브러리 폴더 변경', '폴더의 절대 경로', state.libDir, 4096, async (dir) => {
     if (dir === state.libDir) return;
-    if (savingProject) throw new Error('저장이 끝나면 다시 시도해 주세요.');
+    if (savingProject || recordingTake) throw new Error('저장 또는 녹음이 끝나면 다시 시도해 주세요.');
+    await flushPracticeTime();
     const result = await libraryFetch('/api/library', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -1326,6 +1458,7 @@ async function renderLibrary() {
   projects.forEach((p) => {
     const el = document.createElement('div');
     el.className = 'libitem' + (p.id === state.projectId ? ' current' : '');
+    el.dataset.projectId = p.id;
 
     const date = p.savedAt ? new Date(p.savedAt).toLocaleString('ko-KR', {
       year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -1335,6 +1468,7 @@ async function renderLibrary() {
     el.innerHTML =
       `<div class="main">
          <div class="nm">${escapeHtml(p.name || p.id)}</div>
+         <div class="practice-time">${formatPracticeTime(p.practiceMs)}</div>
          <div class="meta">LoopSet ${p.loopSetCount ?? 1}개 · 루프 ${p.loopCount}개 · ${fmt(p.duration)} · ${p.rate}% · ${mb} · ${date}</div>
        </div>
        <div class="chips">${
@@ -1350,6 +1484,7 @@ async function renderLibrary() {
     });
     list.appendChild(el);
   });
+  renderPracticeTime();
 }
 
 async function openLibrary() {

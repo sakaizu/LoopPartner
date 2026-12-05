@@ -86,6 +86,8 @@ body{
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 
+.practice-time{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+
 /* ── 파형 ── */
 .wavepanel{
   position:relative;flex:1;min-height:170px;

@@ -269,6 +269,7 @@ function appendRecording(take, samples) {
   });
   take.chunks.push(samples);
   take.frames += samples.length;
+  addRecordingPracticeTime(samples.length * 1000 / take.sampleRate);
   drawRecordingWave();
 }
 
@@ -287,6 +288,7 @@ function stopRecording() {
 function finishRecording(take) {
   disconnectRecording(take);
   recordingTake = null;
+  void flushPracticeTime();
   if (take.frames) {
     try {
       const buffer = inp.ctx.createBuffer(1, take.frames, take.sampleRate);

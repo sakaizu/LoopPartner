@@ -153,7 +153,8 @@ async function createProject(prepare, signal) {
   try {
     const meta = await prepare(staging);
     const base = slugify(meta.name || meta.file);
-    const project = { ...meta, savedAt: new Date().toISOString() };
+    const { practiceMs, practiceSessions, ...details } = meta;
+    const project = { ...details, savedAt: new Date().toISOString() };
     // Publish both files together. Another request may claim the ID during the write.
     do {
       project.id = uniqueId(base);
@@ -467,6 +468,7 @@ async function api(req, res, pathname, query) {
         file: p.file || '',
         size: p.size || 0,
         duration: p.duration || 0,
+        practiceMs: p.practiceMs || 0,
         rate: p.rate || 100,
         savedAt: p.savedAt || '',
         hasAudio: !!p.audio,
@@ -533,15 +535,52 @@ async function api(req, res, pathname, query) {
     return json(res, 200, { ok: true });
   }
 
+  if (sub === 'practice-time') {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' });
+    let update;
+    try { update = JSON.parse((await readBody(req, 1024)).toString('utf8')); } catch {
+      return json(res, 400, { error: '잘못된 연습 시간 데이터입니다.' });
+    }
+    const { session, elapsedMs } = update || {};
+    if (typeof session !== 'string' || !/^[a-f0-9]{36}$/.test(session) ||
+        !Number.isSafeInteger(elapsedMs) || elapsedMs <= 0) {
+      return json(res, 400, { error: '잘못된 연습 시간 데이터입니다.' });
+    }
+    const file = path.join(projectDir(id), 'project.json');
+    let project;
+    try { project = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {
+      return json(res, 404, { error: 'not found' });
+    }
+    if (!project.audio) return json(res, 404, { error: 'no audio' });
+
+    // Cumulative checkpoints make retries and out-of-order requests idempotent.
+    const sessions = project.practiceSessions || {};
+    const previous = sessions[session] || 0;
+    let practiceMs = project.practiceMs || 0;
+    if (elapsedMs > previous) {
+      practiceMs += elapsedMs - previous;
+      if (!Number.isSafeInteger(practiceMs)) return json(res, 400, { error: '연습 시간 범위를 초과했습니다.' });
+      sessions[session] = elapsedMs;
+      writeJsonAtomic(file, { ...project, practiceMs, practiceSessions: sessions });
+    }
+    return json(res, 200, { practiceMs, elapsedMs: sessions[session] });
+  }
+
   // /api/projects/:id
   if (req.method === 'GET') {
     const p = await readProject(id);
-    if (p) p.hasRecording = fs.existsSync(path.join(projectDir(id), RECORDING_FILE));
+    if (p) {
+      p.hasRecording = fs.existsSync(path.join(projectDir(id), RECORDING_FILE));
+      p.practiceMs ??= 0;
+      delete p.practiceSessions;
+    }
     return p ? json(res, 200, p) : json(res, 404, { error: 'not found' });
   }
 
   if (req.method === 'PUT') {
     const meta = JSON.parse((await readBody(req, 4 * 1024 * 1024)).toString('utf8') || '{}');
+    delete meta.practiceMs;
+    delete meta.practiceSessions;
     if (Object.hasOwn(meta, 'name')) {
       if (typeof meta.name !== 'string' || !meta.name.trim() || meta.name.trim().length > 200) {
         return json(res, 400, { error: '연습 이름은 1~200자로 입력해 주세요.' });
