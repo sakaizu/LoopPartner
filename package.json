@@ -5,7 +5,9 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --mac"
+    "build": "electron-builder --mac",
+    "install-app": "bash scripts/install-mac.sh",
+    "build:install": "npm run build && npm run install-app"
   },
   "devDependencies": {
     "electron": "^33.0.0",

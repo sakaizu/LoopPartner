@@ -17,6 +17,13 @@ npm run build   # → dist/LoopPartner-<버전>-universal.dmg
 ```
 
 Apple Silicon · Intel 양쪽에서 도는 Universal 바이너리가 만들어집니다.
+
+빌드한 앱을 이 Mac 의 `/Applications` 에 바로 설치(덮어쓰기)하려면:
+
+```bash
+npm run build:install   # 빌드 + 설치 (실행 중이면 먼저 종료)
+npm run install-app     # 이미 빌드된 dist/ 결과만 설치
+```
 코드 서명은 하지 않았으므로 처음 열 때는 **우클릭 → 열기** 로 실행하세요.
 
 브라우저에서 쓰고 싶다면 서버만 띄워도 됩니다 (이쪽은 의존성이 전혀 없습니다):
