@@ -130,11 +130,12 @@ function inpRoute() {
 
 function inpApplyMonitorGain() {
   if (!inp.monGain) return;
-  const g = inp.monitor && !inp.tunerMute ? inp.volume / 100 : 0;
+  const g = inp.monitor && !inp.tunerMute && !window.isRecordingSolo?.() ? inp.volume / 100 : 0;
   inp.monGain.gain.setTargetAtTime(g, inp.ctx.currentTime, 0.015);
 }
 
 function inpTeardown() {
+  window.stopRecording?.();
   cancelAnimationFrame(inp.raf);
   inp.raf = 0;
   if (inp.stream) inp.stream.getTracks().forEach((t) => t.stop());
@@ -359,7 +360,12 @@ $('inDevice').onchange = async (e) => {
   if (inp.stream) { inpTeardown(); await inpOpen(); }   // 열려 있으면 새 장치로 다시 연결
 };
 
-$('inChannel').onchange = (e) => { inp.channel = e.target.value; inpSavePrefs(); inpRoute(); };
+$('inChannel').onchange = (e) => {
+  stopRecording();
+  inp.channel = e.target.value;
+  inpSavePrefs();
+  inpRoute();
+};
 
 $('inVol').oninput = (e) => {
   inp.volume = parseInt(e.target.value);

@@ -58,6 +58,7 @@
       </div>
       <div class="sep"></div>
       <button class="btn toggle" id="btnTuner">🎵 튜너</button>
+      <button class="btn toggle" id="btnRecPanel" type="button" aria-expanded="false" aria-controls="recordingLane">REC Mode</button>
     </div>
     <div class="tuner" id="tunerPanel" hidden>
       <div class="tuner-meter">
@@ -110,6 +111,25 @@
         <strong>음원 파일을 드래그 앤 드롭</strong>
         <span>mp3 · m4a · wav · flac · ogg</span>
       </div>
+    </div>
+  </section>
+
+  <section class="recording-lane" id="recordingLane" aria-label="기타 녹음 트랙" hidden>
+    <div class="recording-bar">
+      <button class="btn rec-button" id="btnRecord" type="button" aria-keyshortcuts="R" disabled>● 녹음</button>
+      <button class="btn toggle" id="btnRecordingMute" type="button" aria-pressed="false">음소거</button>
+      <button class="btn toggle" id="btnRecordingSolo" type="button" aria-pressed="false" title="녹음 트랙만 재생">Solo</button>
+      <button class="btn toggle" id="btnRecordingFocus" type="button" aria-pressed="false" title="원곡 볼륨을 설정값의 25%로 낮춤">Focus</button>
+      <label class="field">
+        <span>녹음 볼륨</span>
+        <input type="range" id="recordingVolume" min="0" max="200" step="1" value="100">
+        <output class="num-ro" id="recordingVolumeValue" for="recordingVolume">100%</output>
+      </label>
+      <span id="recordingStatus" role="status">음원을 먼저 열어 주세요</span>
+    </div>
+    <div class="recording-wave" id="recordingWave">
+      <canvas id="recordingCanvas" aria-label="기타 녹음 파형"></canvas>
+      <div id="recordingHead" aria-hidden="true"></div>
     </div>
   </section>
 
@@ -235,5 +255,6 @@
 
   <script src="app.js"></script>
   <script src="input.js"></script>
+  <script src="recording.js"></script>
 </body>
 </html>

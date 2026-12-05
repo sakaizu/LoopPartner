@@ -42,6 +42,7 @@ const state = {
   projectId: null,                           // library/<id> — 저장돼 있으면 설정됨
   serverOk: false,                           // 로컬 서버 사용 가능 여부
   dirty: false,                              // 저장 안 된 변경 사항
+  metaDirty: false,
 };
 
 /* ── DOM ──────────────────────────────────────────────── */
@@ -177,11 +178,14 @@ wavePanel.addEventListener('auxclick',  (e) => { if (e.button === 1) e.preventDe
    파일 로드 & 파형 분석
    ============================================================ */
 async function loadFile(file, opts = {}) {
-  if (!file) return;
+  if (!file) return null;
+  if ((recordingHasChanges() || recordingTake) && !confirm('저장하지 않은 기타 녹음이 있습니다. 다른 음원을 열까요?')) return null;
+  resetRecordingTrack();
   toast('디코딩 중…');
 
   if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
   state.objectUrl = URL.createObjectURL(file);
+  const source = state.objectUrl;
   audio.src = state.objectUrl;
 
   state.fileName  = file.name;
@@ -198,13 +202,16 @@ async function loadFile(file, opts = {}) {
     const ab  = await ac.decodeAudioData(buf);
     ac.close();
 
+    if (state.objectUrl !== source) return null;
     state.duration = ab.duration;
     state.peaks    = computePeaks(ab, Math.min(PEAK_BUCKETS, ab.length));
   } catch (e) {
+    if (state.objectUrl !== source) return null;
     console.error(e);
     toast('파형 분석 실패 — 재생만 가능합니다');
     state.peaks = null;
-    await new Promise((res) => audio.addEventListener('loadedmetadata', res, { once: true }));
+    if (audio.readyState < 1) await new Promise((res) => audio.addEventListener('loadedmetadata', res, { once: true }));
+    if (state.objectUrl !== source) return null;
     state.duration = audio.duration || 0;
   }
 
@@ -216,37 +223,37 @@ async function loadFile(file, opts = {}) {
   state.activeLoopSet = 0;
   state.active = 0;
 
-  if (opts.data) {
-    applyLoopData(opts.data);
-    if (opts.data.name) practiceName.value = opts.data.name;
+  const project = opts.data || await findInLibrary(file.name, file.size);
+  if (state.objectUrl !== source) return null;
+  if (project) {
+    state.projectId = project.id;
+    applyLoopData(project);
+    if (project.name) practiceName.value = project.name;
+    if (!opts.data) toast(`라이브러리에서 "${project.name}" 연습을 불러왔습니다`);
   } else {
-    const match = await findInLibrary(file.name, file.size);
-    if (match) {
-      state.projectId = match.id;
-      applyLoopData(match);
-      if (match.name) practiceName.value = match.name;
-      toast(`라이브러리에서 "${match.name}" 루프를 불러왔습니다`);
-    } else {
-      const saved = localStorage.getItem(state.fileKey);
-      if (saved) {
-        try {
-          const data = JSON.parse(saved);
-          applyLoopData(data);
-          if (data.name) practiceName.value = data.name;
-          toast('저장된 루프를 복원했습니다');
-        }
-        catch { /* 무시 */ }
+    const saved = localStorage.getItem(state.fileKey);
+    if (saved) {
+      try {
+        const data = JSON.parse(saved);
+        applyLoopData(data);
+        if (data.name) practiceName.value = data.name;
+        toast('저장된 루프를 복원했습니다');
       }
+      catch { /* 무시 */ }
     }
   }
 
+  const recordingRestored = await loadRecordingTrack(project, source);
+  if (state.objectUrl !== source) return null;
   applyRate();
   renderLoopSets();
   renderSlots();
   fitView();
   practiceName.disabled = false;
+  updateRecordingUI();
   savedPracticeName = practiceName.value;
   markDirty(false);
+  return recordingRestored;
 }
 
 function computePeaks(buffer, buckets) {
@@ -295,6 +302,7 @@ function sizeCanvas(cv) {
 }
 
 function drawWave() {
+  window.drawRecordingWave?.();
   const ctx = sizeCanvas(waveCanvas);
   const w = W();
   if (!state.duration) return;
@@ -645,6 +653,7 @@ function updateLoopInfo() {
 function setLoopEnabled(on) {
   state.loopEnabled = on;
   $('btnLoop').classList.toggle('active', on);
+  window.drawRecordingWave?.();
 }
 
 function jumpLoop(dir) {
@@ -776,6 +785,7 @@ function togglePlay(restartLoop = false) {
     }
     audio.play();
   } else {
+    stopRecording();
     audio.pause();
   }
 }
@@ -792,7 +802,7 @@ function applyRate() {
 
 fileInput.onchange     = (e) => e.target.files[0] && loadFile(e.target.files[0]);
 $('btnPlay').onclick   = () => togglePlay();
-$('btnStop').onclick   = () => { audio.pause(); audio.currentTime = state.loops[state.active]?.start ?? 0; };
+$('btnStop').onclick   = () => { stopRecording(); audio.pause(); audio.currentTime = state.loops[state.active]?.start ?? 0; };
 $('btnPrev').onclick   = () => jumpLoop(-1);
 $('btnNext').onclick   = () => jumpLoop(1);
 $('btnLoop').onclick   = () => setLoopEnabled(!state.loopEnabled);
@@ -823,8 +833,8 @@ document.querySelectorAll('.btn.step[data-rate]').forEach((b) => {
 $('btnRate100').onclick = () => setRate(100);
 
 $('volRange').oninput = (e) => {
-  audio.volume = e.target.value / 100;
   $('volVal').textContent = e.target.value;
+  applyRecordingMix();
 };
 audio.volume = 0.8;
 
@@ -835,7 +845,8 @@ audio.addEventListener('pause', () => { $('btnPlay').textContent = '▶'; });
 function tick() {
   if (state.duration) {
     const lp = state.loops[state.active];
-    if (state.loopEnabled && lp && !audio.paused && audio.currentTime >= lp.end - 0.015) {
+    const recording = window.updateRecordingTransport?.();
+    if (state.loopEnabled && lp && !audio.paused && audio.currentTime >= lp.end - (recording ? 0 : 0.015)) {
       audio.currentTime = lp.start;
     }
     // 확대 상태에서 재생헤드가 화면을 벗어나면 따라간다
@@ -966,8 +977,7 @@ function setLibraryDir(dir) {
   if (state.libDir && state.libDir !== dir) {
     for (const timer of autoSaveTimers.values()) clearTimeout(timer);
     autoSaveTimers.clear();
-    state.projectId = null;
-    markDirty(true);
+    detachLibraryProject();
   }
   state.libDir = dir;
   updateServerUI();
@@ -1033,9 +1043,16 @@ async function findInLibrary(name, size) {
 }
 
 function markDirty(on = true) {
-  state.dirty = on && !!state.fileName;
+  state.metaDirty = on;
+  state.dirty = !!state.fileName && (on || recordingHasChanges());
   $('btnSave').classList.toggle('dirty', state.dirty);
   $('btnSave').textContent = state.dirty ? '💾 저장 *' : '💾 저장';
+}
+
+function detachLibraryProject() {
+  state.projectId = null;
+  if (recordingClips.length) savedRecordingClips = null;
+  markDirty(true);
 }
 practiceName.addEventListener('input', () => markDirty(true));
 practiceName.addEventListener('keydown', (e) => {
@@ -1045,14 +1062,17 @@ practiceName.addEventListener('keydown', (e) => {
   }
 });
 
-/** 음원 + 루프를 라이브러리에 저장. 이미 저장된 프로젝트면 루프만 갱신 */
+/** 음원, 루프와 기타 녹음 트랙을 라이브러리에 저장 */
 let savingProject = false;
 async function saveProject() {
   if (!state.fileName) return toast('먼저 음원을 열어주세요');
   if (savingProject || practiceName.disabled) return;
+  if (recordingTake) return toast('녹음이 끝나면 저장해 주세요');
+  const source = state.objectUrl;
   savingProject = true;
   try {
-    if (!await ensureServer()) return;
+    if (!await ensureServer() || state.objectUrl !== source) return;
+    const dir = state.libDir;
     const meta = loopData();
     const draft = practiceName.value;
     if (state.projectId) {
@@ -1061,7 +1081,6 @@ async function saveProject() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(meta),
       });
-      toast('저장했습니다');
     } else {
       toast('음원 복사 중…');
       const { id } = await apiCall('', {
@@ -1069,19 +1088,24 @@ async function saveProject() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(meta),
       });
+      if (state.objectUrl !== source || state.libDir !== dir) return;
       const ext = (state.fileName.match(/\.[a-z0-9]{1,5}$/i) || ['.bin'])[0];
       await apiCall(`/${encodeURIComponent(id)}/audio?ext=${encodeURIComponent(ext)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/octet-stream' },
         body: state.fileBlob,
       });
+      if (state.objectUrl !== source || state.libDir !== dir) return;
       state.projectId = id;
-      toast(`library/${id} 에 저장했습니다`);
     }
+    if (state.objectUrl !== source || state.libDir !== dir) return;
+    await saveRecordingTrack(state.projectId);
+    if (state.objectUrl !== source || state.libDir !== dir) return;
     savedPracticeName = meta.name;
     if (practiceName.value === draft) practiceName.value = meta.name;
     try { localStorage.setItem(state.fileKey, JSON.stringify(meta)); } catch { /* 용량 초과 무시 */ }
     markDirty(practiceName.value !== savedPracticeName);
+    toast('저장했습니다');
   } catch (err) {
     console.error(err);
     toast('저장 실패: ' + err.message);
@@ -1098,9 +1122,10 @@ async function openProject(id) {
     const res = await libraryFetch(`${API}/${encodeURIComponent(id)}/audio`);
     const blob = await res.blob();
     const file = new File([blob], proj.file || 'audio', { type: blob.type });
-    await loadFile(file, { projectId: id, data: proj });
+    const restored = await loadFile(file, { projectId: id, data: proj });
+    if (restored === null) return;
     closeLibrary();
-    toast(`"${proj.name || id}" 불러옴`);
+    if (restored) toast(`"${proj.name || id}" 불러옴`);
   } catch (err) {
     console.error(err);
     toast('불러오기 실패: ' + err.message);
@@ -1111,7 +1136,7 @@ async function deleteProject(id, name) {
   if (!confirm(`"${name}" 을(를) 음원까지 삭제할까요?\n(library/${id} 폴더가 지워집니다)`)) return;
   try {
     await apiCall('/' + encodeURIComponent(id), { method: 'DELETE' });
-    if (state.projectId === id) { state.projectId = null; markDirty(true); }
+    if (state.projectId === id) detachLibraryProject();
     renderLibrary();
     toast('삭제했습니다');
   } catch (err) { toast('삭제 실패: ' + err.message); }
@@ -1340,8 +1365,10 @@ async function importLoopFile(file) {
    ============================================================ */
 document.addEventListener('keydown', (e) => {
   if (importDialog.open || youtubeDialog.open || libraryEdit.open) return;
-  if (e.target.matches('input, select') || (e.key === ' ' && e.target.matches('button:not(#btnPlay)'))) return;
   const k = e.key;
+  if (e.isComposing) return;
+  const recordingVolumeShortcut = e.target.id === 'recordingVolume' && (k === ' ' || k.toLowerCase() === 'r');
+  if (!recordingVolumeShortcut && e.target.closest('input, select, textarea, [contenteditable]')) return;
 
   // ⌘S 저장 · ⌘O 라이브러리
   if ((e.metaKey || e.ctrlKey) && (k === 's' || k === 'o')) {
@@ -1354,7 +1381,19 @@ document.addEventListener('keydown', (e) => {
   const libOpen = !$('libModal').classList.contains('hidden');
   if (libOpen) { if (k === 'Escape') closeLibrary(); return; }
 
-  if (k === ' ')            { e.preventDefault(); togglePlay(true); }
+  if (k === ' ' || k.toLowerCase() === 'r') {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (k !== ' ') {
+      setRecordingLaneVisible(true);
+      startRecording();
+    } else if (recordingTake) {
+      stopRecording();
+      audio.pause();
+    } else {
+      togglePlay(true);
+    }
+  }
   else if (k === 'Escape')  { $('btnStop').click(); }
   else if (/^[0-9]$/.test(k)) { selectSlot(k === '0' ? 9 : +k - 1, true); }
   else if (k === 'i' || k === 'I') $('btnIn').click();
@@ -1388,7 +1427,7 @@ new ResizeObserver(() => { clampView(); drawWave(); drawOverlay(); }).observe(wa
 
 /* ── 저장하지 않은 변경 경고 ── */
 window.addEventListener('beforeunload', (e) => {
-  if (state.dirty) { e.preventDefault(); e.returnValue = ''; }
+  if (state.dirty || recordingTake) { e.preventDefault(); e.returnValue = ''; }
 });
 
 /* ============================================================
@@ -1401,6 +1440,7 @@ const metro = {
   beat: 0,        // 다음에 울릴 박자 번호 (0 = 강박)
   nextTime: 0,    // AudioContext 기준 다음 클릭 예정 시각
   ctx: null,
+  output: null,
   tapTimes: [],   // Tap Tempo 기록 (AudioContext 초)
   timerId: null,
   pending: [],    // 예약해 둔 클릭 — 탭으로 위상을 바꿀 때 취소해야 한다
@@ -1410,7 +1450,12 @@ const metro = {
 const metroEffBpm = () => metro.bpm * (audio.playbackRate || 1);
 
 function metroCtx() {
-  if (!metro.ctx) metro.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (!metro.ctx) {
+    metro.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    metro.output = metro.ctx.createGain();
+    metro.output.gain.value = isRecordingSolo() ? 0 : 1;
+    metro.output.connect(metro.ctx.destination);
+  }
   if (metro.ctx.state === 'suspended') metro.ctx.resume();
   return metro.ctx;
 }
@@ -1420,7 +1465,7 @@ function metroClick(time, accent) {
   const osc  = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.connect(gain);
-  gain.connect(ctx.destination);
+  gain.connect(metro.output);
   osc.frequency.value = accent ? 1200 : 800;
   gain.gain.setValueAtTime(accent ? 0.5 : 0.3, time);
   gain.gain.exponentialRampToValueAtTime(0.001, time + 0.08);
