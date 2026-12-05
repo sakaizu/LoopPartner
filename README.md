@@ -167,6 +167,7 @@ PracticeFiles/
     audio.m4a
 ```
 
+- 연습 화면과 라이브러리 목록에서 항목별 누적 연습 시간을 확인할 수 있습니다. 실제 재생 시간과 기타 녹음 시간을 합산하며, 동시에 재생하고 녹음한 시간은 각각 더합니다. 새 음원의 연습 시간은 처음 라이브러리에 저장할 때 함께 기록됩니다.
 - 한 번 저장한 프로젝트는 이후 **루프를 고칠 때마다 자동 저장**됩니다 (저장 버튼이 주황색이면 미저장 상태).
 - 연습 이름은 메인 화면 상단에서 수정한 뒤 **저장**하거나, 라이브러리 항목의 **이름 변경**으로 수정할 수 있습니다.
 - 라이브러리 창의 **폴더 변경**에서 새 저장 폴더의 절대 경로를 입력할 수 있습니다. 새 폴더에 있는 연습이 목록에 표시되며, 이전 폴더의 연습 파일은 그 위치에 그대로 남습니다. 재시작해도 선택한 폴더를 사용합니다.
@@ -188,6 +189,7 @@ PracticeFiles/
   "duration": 315.27,
   "rate": 75,                                // 저장 당시 연습 속도(%)
   "savedAt": "2026-10-16T13:28:00.000Z",
+  "practiceMs": 125000,                       // 누적 연습 시간(ms)
   "activeLoopSet": 0,
   "loopSets": [
     {
@@ -224,6 +226,7 @@ PracticeFiles/
 서버 API: `GET/POST /api/projects` · `GET/PUT/DELETE /api/projects/:id` ·
 `GET/PUT /api/projects/:id/audio` (음원은 Range 요청을 지원해 탐색이 가능합니다) ·
 `GET/PUT /api/projects/:id/recording` (기타 녹음 트랙) ·
+`POST /api/projects/:id/practice-time` (세션별 누적 연습 시간 기록) ·
 `POST /api/import/youtube` (로컬 접속 전용, JSON 필드 `url`, `authorized`, 선택 필드 `name`) ·
 `PUT /api/library` (로컬 접속 전용, JSON 필드 `dir`) ·
 `POST /api/library/open` (macOS 로컬 접속 전용)
