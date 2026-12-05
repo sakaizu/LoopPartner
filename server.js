@@ -4,7 +4,7 @@
      node server.js        →  http://localhost:4178
 
    정적 파일을 서빙하고, 연습 프로젝트(음원 + 루프)를
-   index.html 과 같은 폴더 안의 PracticeFiles/ 에 저장한다.
+   기본 Git 체크아웃의 PracticeFiles/ 에 저장한다.
 
      PracticeFiles/
        <프로젝트-id>/
@@ -16,13 +16,26 @@ const http = require('http');
 const fs   = require('fs');
 const fsp  = fs.promises;
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const { randomUUID } = require('crypto');
 const { promisify } = require('util');
 const run = promisify(execFile);
 
 const ROOT = __dirname;                            // index.html 이 있는 폴더
-const DEFAULT_LIB = path.resolve(process.env.LOOPPARTNER_LIB || path.join(ROOT, 'PracticeFiles'));
+
+function primaryCheckout() {
+  try {
+    // Git lists the primary checkout first, even when called from a linked worktree.
+    const entry = execFileSync('git', ['worktree', 'list', '--porcelain', '-z'], {
+      cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).split('\0', 1)[0];
+    if (entry.startsWith('worktree ')) return entry.slice('worktree '.length);
+  } catch { /* A source archive or a system without Git uses the local folder. */ }
+  return ROOT;
+}
+
+const LIB_ROOT = process.env.LOOPPARTNER_LIB ? ROOT : primaryCheckout();
+const DEFAULT_LIB = path.resolve(process.env.LOOPPARTNER_LIB || path.join(LIB_ROOT, 'PracticeFiles'));
 const LIB_SETTINGS = path.join(DEFAULT_LIB, '.looppartner-library.json');
 let LIB = DEFAULT_LIB;
 try {
@@ -33,6 +46,7 @@ try {
 } catch { /* use the default when the selected directory is unavailable */ }
 const PORT = Number(process.env.PORT) || 4178;
 const MAX_UPLOAD = 1024 * 1024 * 1024; // 1GB
+const RECORDING_FILE = 'recording.bin';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -373,22 +387,33 @@ async function serveStatic(req, res, pathname) {
 }
 
 /* ── 음원 스트리밍 (Range 지원 → 탐색 가능) ───────────── */
-async function serveAudio(req, res, id) {
+async function serveAudio(req, res, id, recording = false) {
   const proj = await readProject(id);
-  if (!proj || !proj.audio) return json(res, 404, { error: 'no audio' });
+  const asset = recording ? RECORDING_FILE : proj?.audio;
+  if (!proj || !asset) return json(res, 404, { error: 'no audio' });
 
-  const file = path.join(projectDir(id), path.basename(proj.audio));
+  const file = path.join(projectDir(id), path.basename(asset));
+  let handle;
   let st;
-  try { st = await fsp.stat(file); } catch { return json(res, 404, { error: 'no audio' }); }
+  try {
+    handle = await fsp.open(file, 'r');
+    st = await handle.stat();
+    if (!st.isFile()) throw new Error('not a file');
+  } catch {
+    await handle?.close();
+    return json(res, 404, { error: 'no audio' });
+  }
 
   const type  = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  if (recording) res.setHeader('Cache-Control', 'no-store');
   const range = req.headers.range;
 
   if (range) {
     const m = /bytes=(\d*)-(\d*)/.exec(range);
     let start = m && m[1] ? parseInt(m[1], 10) : 0;
     let end   = m && m[2] ? parseInt(m[2], 10) : st.size - 1;
-    if (isNaN(start) || start >= st.size) {
+    if (isNaN(start) || start >= st.size || end < start) {
+      await handle.close();
       res.writeHead(416, { 'Content-Range': `bytes */${st.size}` });
       return res.end();
     }
@@ -399,11 +424,18 @@ async function serveAudio(req, res, id) {
       'Accept-Ranges': 'bytes',
       'Content-Length': end - start + 1,
     });
-    return fs.createReadStream(file, { start, end }).pipe(res);
+    return streamAudio(handle, res, { start, end });
   }
 
   res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Accept-Ranges': 'bytes' });
-  fs.createReadStream(file).pipe(res);
+  streamAudio(handle, res);
+}
+
+function streamAudio(handle, res, options) {
+  const stream = handle.createReadStream(options);
+  res.once('close', () => stream.destroy());
+  stream.on('error', (err) => res.destroy(err));
+  stream.pipe(res);
 }
 
 /* ── API ──────────────────────────────────────────────── */
@@ -482,9 +514,29 @@ async function api(req, res, pathname, query) {
     return json(res, 405, { error: 'method not allowed' });
   }
 
+  if (sub === 'recording') {
+    if (req.method === 'GET') return serveAudio(req, res, id, true);
+    if (req.method !== 'PUT') return json(res, 405, { error: 'method not allowed' });
+    if (!(await readProject(id))?.audio) return json(res, 404, { error: 'no audio' });
+    const data = await readBody(req);
+    if (data.length < 8 || data.readUInt32LE(0) > data.length - 4) {
+      return json(res, 400, { error: '잘못된 녹음 데이터입니다.' });
+    }
+    const dir = projectDir(id);
+    const temp = path.join(dir, '.pending-' + randomUUID());
+    try {
+      await fsp.writeFile(temp, data, { flag: 'wx' });
+      await fsp.rename(temp, path.join(dir, RECORDING_FILE));
+    } finally {
+      await fsp.rm(temp, { force: true });
+    }
+    return json(res, 200, { ok: true });
+  }
+
   // /api/projects/:id
   if (req.method === 'GET') {
     const p = await readProject(id);
+    if (p) p.hasRecording = fs.existsSync(path.join(projectDir(id), RECORDING_FILE));
     return p ? json(res, 200, p) : json(res, 404, { error: 'not found' });
   }
 
@@ -552,10 +604,14 @@ const server = http.createServer(async (req, res) => {
   }
 }).listen(PORT, async () => {
   // 예전 이름(library/)으로 저장해 둔 게 있으면 옮겨 온다
-  const old = path.join(ROOT, 'library');
+  const old = path.join(LIB_ROOT, 'library');
   if (!process.env.LOOPPARTNER_LIB && fs.existsSync(old) && !fs.existsSync(LIB)) {
-    await fsp.rename(old, LIB);
-    console.log(`  library/ → PracticeFiles/ 로 이름을 바꿨습니다`);
+    try {
+      await fsp.rename(old, LIB);
+      console.log(`  library/ → PracticeFiles/ 로 이름을 바꿨습니다`);
+    } catch (err) {
+      if (err.code !== 'ENOENT' || !fs.existsSync(LIB)) throw err;
+    }
   }
   await fsp.mkdir(LIB, { recursive: true });       // 폴더를 미리 만들어 눈에 보이게
 

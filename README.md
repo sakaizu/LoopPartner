@@ -112,6 +112,12 @@ YouTube Music의 앨범·재생목록 링크(`music.youtube.com/playlist?list=�
 - 처음 쓸 때 macOS 가 마이크 접근 허용을 묻습니다. 거부했다면
   시스템 설정 → 개인정보 보호 및 보안 → 마이크 에서 LoopPartner 를 켜 주세요.
 
+**REC Mode**를 열면 원곡 파형 아래에 기타 녹음 트랙이 표시됩니다. **● 녹음** 또는 `R`로 시작합니다.
+활성 루프가 있으면 시작점부터 한 번 녹음하고 끝점에서 자동으로 멈춥니다. 활성 루프가 없으면 현재 재생 위치에서 시작합니다.
+다시 녹음한 구간은 같은 트랙에서 덮어씁니다. **💾 저장**으로 연습과 녹음 트랙을 함께 보관할 수 있습니다.
+이미 라이브러리에 있는 연습의 녹음은 끝날 때 자동 저장됩니다.
+**Solo**는 녹음 트랙만 들려주고, **Focus**는 원곡 볼륨을 설정값의 25%로 낮춥니다.
+
 ## 확대 / 축소 / 이동
 
 빠른 패시지의 시작점을 정확히 잡으려면 확대해서 작업하세요.
@@ -134,6 +140,7 @@ YouTube Music의 앨범·재생목록 링크(`music.youtube.com/playlist?list=�
 | 키 | 동작 | 키 | 동작 |
 |---|---|---|---|
 | `Space` | 재생 / 일시정지 | `1`…`9`,`0` | 루프 슬롯 1~10 선택 + 점프 |
+| `R` | 녹음 시작 | 녹음 중 `Space` | 녹음과 재생 정지 |
 | `Esc` | 정지 (루프 시작점으로) | `↑` / `↓` | 이전 / 다음 루프 |
 | `I` | 현재 위치를 루프 **시작점**으로 | `←` / `→` | 5초 이동 (`Shift`: 1초) |
 | `O` | 현재 위치를 루프 **끝점**으로 | `[` / `]` | 속도 −5% / +5% |
@@ -144,15 +151,17 @@ YouTube Music의 앨범·재생목록 링크(`music.youtube.com/playlist?list=�
 ## 연습 라이브러리 — 음원까지 통째로 저장
 
 **💾 저장** (`⌘S`) 을 누르면 음원 파일 자체와 루프 정보가 `PracticeFiles/` 에 함께 저장됩니다.
-`npm start` 로 띄우거나 서버만 돌릴 때는 **프로젝트 폴더 안**에, 빌드한 앱으로 실행할 때는
+`npm start` 로 띄우거나 서버만 돌릴 때는 **기본 Git 체크아웃의 프로젝트 폴더 안**에, 빌드한 앱으로 실행할 때는
 **`~/Documents/LoopPartner/PracticeFiles`** 에 쌓입니다 (폴더는 자동으로 만들어집니다).
-다음에 앱을 다시 켰을 때 **📚 라이브러리** (`⌘O`) 에서 고르면 음원 + 루프 + 연습 속도가 한 번에 복원됩니다.
+연결된 Git 워크트리는 기본 체크아웃과 라이브러리 및 저장 폴더 설정을 공유합니다. 폴더 설정은 서버를 시작할 때 읽습니다.
+다음에 앱을 다시 켰을 때 **📚 라이브러리** (`⌘O`) 에서 고르면 음원, 루프, 연습 속도와 기타 녹음 트랙이 복원됩니다.
 
 ```
 PracticeFiles/
   에릭존슨-Cliffs-of-Dover/
     project.json        루프 · 속도 · 길이 · 저장 시각
     audio.wav           임포트한 음원 원본 그대로
+    recording.bin       기타 녹음 트랙 (녹음이 있는 경우)
   Bach-Cello-Suite-No-1/
     project.json
     audio.m4a
@@ -214,6 +223,7 @@ PracticeFiles/
 
 서버 API: `GET/POST /api/projects` · `GET/PUT/DELETE /api/projects/:id` ·
 `GET/PUT /api/projects/:id/audio` (음원은 Range 요청을 지원해 탐색이 가능합니다) ·
+`GET/PUT /api/projects/:id/recording` (기타 녹음 트랙) ·
 `POST /api/import/youtube` (로컬 접속 전용, JSON 필드 `url`, `authorized`, 선택 필드 `name`) ·
 `PUT /api/library` (로컬 접속 전용, JSON 필드 `dir`) ·
 `POST /api/library/open` (macOS 로컬 접속 전용)
