@@ -1,5 +1,5 @@
-/* MIDI output, controller presets and song cues. Loaded after app.js. */
-const midi = (() => {
+/* MIDI output presets. Loaded after app.js. */
+(() => {
   const PAD_COUNT = 16;
   const PREFS_KEY = 'looppartner:midi';
   const statusBytes = new Map([
@@ -8,14 +8,9 @@ const midi = (() => {
   const isInt = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
   const pads = Array(PAD_COUNT).fill(null);
   const outputSelect = $('midiOutput');
-  const presetSelect = $('midiCuePreset');
   const padSelect = $('midiPadIndex');
-  const cueTime = $('midiCueTime');
-  let cues = [];
   let access;
   let outputId = '';
-  let lastTime = null;
-  let includeStart = true;
 
   function readMessage(message) {
     if (!message || !statusBytes.has(message.type) ||
@@ -68,24 +63,20 @@ const midi = (() => {
   }
 
   function renderPads() {
-    const selected = presetSelect.value;
     $('midiPads').replaceChildren();
-    presetSelect.replaceChildren();
     pads.forEach((preset, i) => {
       const button = document.createElement('button');
       const name = preset?.name || `패드 ${i + 1}`;
       button.type = 'button';
       button.className = 'btn';
       button.textContent = name;
+      button.title = name;
       button.disabled = !preset || !outputSelect.value;
       if (preset) {
         button.onclick = () => send(preset);
-        presetSelect.append(new Option(name, String(i)));
       }
       $('midiPads').append(button);
     });
-    if ([...presetSelect.options].some((option) => option.value === selected)) presetSelect.value = selected;
-    $('midiAddCue').disabled = !state.duration || !presetSelect.options.length;
   }
 
   function editPad() {
@@ -102,57 +93,6 @@ const midi = (() => {
     const program = $('midiType').value === 'program';
     $('midiValueLabel').hidden = program;
     $('midiValue').disabled = program;
-  }
-
-  function renderCues() {
-    const list = $('midiCues');
-    list.replaceChildren();
-    $('midiCueCount').textContent = `(${cues.length})`;
-    for (const cue of cues) {
-      const row = document.createElement('li');
-      const remove = document.createElement('button');
-      const label = `${cue.time.toFixed(3)}초 · ${cue.name || cue.type}`;
-      remove.className = 'btn';
-      remove.type = 'button';
-      remove.textContent = '삭제';
-      remove.setAttribute('aria-label', `${label} 큐 삭제`);
-      remove.onclick = () => {
-        cues = cues.filter((item) => item !== cue);
-        renderCues();
-        persist();
-      };
-      row.append(label, remove);
-      list.append(row);
-    }
-    $('midiAddCue').disabled = !state.duration || !presetSelect.options.length;
-  }
-
-  function loadCues(items) {
-    cues = [];
-    for (const item of Array.isArray(items) ? items : []) {
-      const message = readMessage(item);
-      if (message && Number.isFinite(item.time) && item.time >= 0) cues.push({ ...message, time: item.time });
-    }
-    cues.sort((a, b) => a.time - b.time);
-    resetPosition();
-    renderCues();
-  }
-
-  function resetPosition() {
-    lastTime = audio.currentTime;
-    includeStart = true;
-  }
-
-  function advance(time, ended = false) {
-    if ((!ended && audio.paused) || audio.seeking) return;
-    if (lastTime === null) resetPosition();
-    if (time < lastTime) return;
-    for (const cue of cues) {
-      if (cue.time > time) break;
-      if (cue.time > lastTime || (includeStart && cue.time === lastTime)) send(cue);
-    }
-    lastTime = time;
-    includeStart = false;
   }
 
   $('midiConnect').onclick = async () => {
@@ -199,27 +139,18 @@ const midi = (() => {
     editPad();
     renderPads();
   };
-  $('midiCurrentTime').onclick = () => { cueTime.value = audio.currentTime.toFixed(3); };
-  $('midiCueForm').onsubmit = (event) => {
-    event.preventDefault();
-    const time = cueTime.valueAsNumber;
-    const preset = presetSelect.value === '' ? null : pads[Number(presetSelect.value)];
-    if (!state.duration || !preset || !Number.isFinite(time) || time < 0) return;
-    if (time > Number(state.duration.toFixed(3))) {
-      toast('음원 길이 안에서 큐 시간을 지정하세요');
-      return;
-    }
-    cues.push({ ...preset, time: Math.min(time, state.duration) });
-    cues.sort((a, b) => a.time - b.time);
-    renderCues();
-    persist();
-  };
-  audio.addEventListener('seeking', resetPosition);
-  audio.addEventListener('ended', () => advance(audio.currentTime, true));
   for (let i = 0; i < PAD_COUNT; i++) padSelect.append(new Option(String(i + 1), String(i)));
   editPad();
   renderOutputs();
-  renderCues();
 
-  return { advance, loadCues, get cues() { return cues; } };
+  const toggle = $('btnMidi');
+  const panel = $('midiPanel');
+  toggle.onclick = () => {
+    const open = panel.hidden;
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.classList.toggle('active', open);
+    window.loopPartnerWindow?.setMidiPanelOpen(open);
+  };
+  window.loopPartnerWindow?.setMidiPanelOpen(false);
 })();

@@ -21,7 +21,15 @@ body{
   user-select:none;
 }
 
+.workspace {
+  display: flex;
+  height: 100%;
+}
+
 .app{
+  flex: 1;
+  min-width: 0;
+  container-type: inline-size;
   height:100%;
   display:flex;
   flex-direction:column;
@@ -105,6 +113,7 @@ body{
   background:var(--panel);border:1px solid var(--line);border-radius:10px;
   padding:9px 12px;
 }
+.transport-panels{display:flex;gap:6px}
 .time{
   font:600 14px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
   color:var(--accent);background:#000;border:1px solid var(--line);
@@ -129,7 +138,7 @@ body{
 .loopbar-head .count{margin-left:auto;color:var(--dim);font-weight:400}
 
 .slots{display:grid;grid-template-columns:repeat(10,1fr);gap:7px}
-@media (max-width:900px){.slots{grid-template-columns:repeat(5,1fr)}}
+@container (max-width:880px){.slots{grid-template-columns:repeat(5,1fr)}}
 
 .slot{
   position:relative;display:flex;align-items:center;gap:6px;
@@ -263,37 +272,54 @@ body{
   font-variant-numeric:tabular-nums;min-width:42px;
 }
 
-/* ── 입력 · 모니터 · 튜너 ── */
+/* ── MIDI 출력 ── */
 .midibar {
-  display: grid;
-  gap: 7px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--line);
+  flex: 0 0 min(42%, clamp(280px, calc(100vw - 900px), 480px));
+  min-width: 0;
+  overflow: auto;
+  padding: 18px 16px;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
 }
-.midi-toolbar, .midibar form, .midibar label, #midiCues li {
+.midibar h2 { margin: 0 0 12px; font-size: 15px; }
+.midi-toolbar, .midibar form, .midibar label {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-.midibar summary { cursor: pointer; }
-.midibar form { margin-top: 8px; }
+.midibar [hidden] { display: none; }
+.midibar form {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.midibar select, #midiName {
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel2);
+  color: var(--text);
+  font: inherit;
+}
+#midiStatus { color: var(--dim); }
 .midi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 5px;
-  max-width: 480px;
-  margin-top: 8px;
+  gap: 8px;
+  margin-top: 14px;
 }
 .midi-grid .btn {
+  min-width: 0;
+  min-height: 56px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#midiCueTime { width: 7em; }
-#midiCues { max-height: 12em; overflow: auto; padding: 0; margin: 6px 0 0; }
-#midiCues li { margin-bottom: 4px; }
 
+/* ── 입력 · 모니터 · 튜너 ── */
 .inputbar{
   display:flex;flex-direction:column;gap:8px;
   background:var(--panel);border:1px solid var(--line);border-radius:10px;
