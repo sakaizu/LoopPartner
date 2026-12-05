@@ -1533,8 +1533,6 @@ youtubeForm.addEventListener('submit', async (e) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         url: $('youtubeUrl').value,
-        authorized: $('youtubeAuthorized').checked,
-        name: $('youtubeName').value,
       }),
     });
     youtubeForm.reset();

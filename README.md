@@ -68,12 +68,11 @@ macOS에서 [yt-dlp](https://github.com/yt-dlp/yt-dlp), Deno, FFmpeg(`ffprobe` �
 brew install yt-dlp deno ffmpeg
 ```
 
-앱 또는 로컬 서버 화면에서 **📂 가져오기 → YouTube 링크**를 선택하고, 다운로드와 사용 권한이 있는 영상 또는 공개 재생목록 링크를 입력하세요.
-권한 확인란을 선택하고 **가져오기**를 누르면 영상의 AAC 음원(`.m4a`)이 `PracticeFiles/`에 저장됩니다.
-**저장 이름**에 이름을 적으면 라이브러리에 그 이름으로 표시됩니다. 비워 두면 YouTube 영상 제목을 사용합니다.
+앱 또는 로컬 서버 화면에서 **📂 가져오기 → YouTube 링크**를 선택한 뒤 영상 또는 공개 재생목록 링크를 입력하고 **다운로드**를 누르세요.
+AAC 음원(`.m4a`)은 YouTube 영상 제목으로 `PracticeFiles/`에 저장됩니다.
 완료되면 연습 라이브러리가 열리며, 추가된 항목을 선택해 연습할 수 있습니다.
 YouTube Music의 앨범·재생목록 링크(`music.youtube.com/playlist?list=…`)는 곡별 연습으로 가져옵니다.
-저장 이름을 입력하면 재생목록의 각 곡 제목 앞에 붙습니다. 일부 곡을 가져오지 못하면 성공한 곡은 라이브러리에 남고 실패한 곡 수가 표시됩니다.
+일부 곡을 가져오지 못하면 성공한 곡은 라이브러리에 남고 실패한 곡 수가 표시됩니다.
 재생목록이 붙은 개별 영상 링크(`/watch?v=…&list=…`)는 해당 곡 한 편만 가져옵니다. AAC 음원을 받을 수 없는 영상과 진행 중인 라이브는 지원하지 않습니다.
 
 ## 메트로놈
@@ -229,7 +228,7 @@ PracticeFiles/
 `GET/PUT /api/projects/:id/audio` (음원은 Range 요청을 지원해 탐색이 가능합니다) ·
 `GET/PUT /api/projects/:id/recording` (기타 녹음 트랙) ·
 `POST /api/projects/:id/practice-time` (세션별 누적 연습 시간 기록) ·
-`POST /api/import/youtube` (로컬 접속 전용, JSON 필드 `url`, `authorized`, 선택 필드 `name`) ·
+`POST /api/import/youtube` (로컬 접속 전용, JSON 필드 `url`, 선택 필드 `name`) ·
 `PUT /api/library` (로컬 접속 전용, JSON 필드 `dir`) ·
 `POST /api/library/open` (macOS 로컬 접속 전용)
 

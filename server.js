@@ -307,8 +307,8 @@ async function importYouTube(req, res) {
     return;
   }
   const source = youtubeSource(input?.url);
-  if (!source || input.authorized !== true) {
-    return json(res, 400, { error: 'YouTube 영상 또는 재생목록 링크를 입력하고 다운로드 및 사용 권한을 확인해 주세요.' });
+  if (!source) {
+    return json(res, 400, { error: 'YouTube 영상 또는 재생목록 링크를 입력해 주세요.' });
   }
   if (input.name !== undefined && (typeof input.name !== 'string' || input.name.trim().length > 200)) {
     return json(res, 400, { error: '저장 이름은 200자까지 입력할 수 있습니다.' });

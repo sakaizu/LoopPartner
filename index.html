@@ -246,16 +246,12 @@
     <div class="youtube-fields">
       <label for="youtubeUrl">YouTube 영상 또는 재생목록 링크</label>
       <input id="youtubeUrl" type="url" placeholder="https://www.youtube.com/watch?v=…" required autofocus>
-      <label for="youtubeName">저장 이름 (선택)</label>
-      <input id="youtubeName" type="text" placeholder="YouTube 영상 제목" maxlength="200">
-      <div class="dimtext">재생목록은 곡별로 저장되며, 입력한 이름은 각 곡 제목 앞에 붙습니다.</div>
-      <label><input id="youtubeAuthorized" type="checkbox" required> 가져올 모든 음원을 다운로드하고 사용할 권한이 있습니다.</label>
       <div id="youtubeStatus" role="status"></div>
     </div>
     <footer>
       <div class="spacer"></div>
       <button class="btn" id="youtubeClose" type="button">닫기</button>
-      <button class="btn" id="youtubeSubmit" type="submit">가져오기</button>
+      <button class="btn" id="youtubeSubmit" type="submit">다운로드</button>
     </footer>
   </form>
 </dialog>
