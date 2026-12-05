@@ -58,19 +58,19 @@
       </div>
       <div class="sep"></div>
       <button class="btn toggle" id="btnTuner">🎵 튜너</button>
-      <button class="btn mute-btn" id="btnTunerMute" type="button" aria-pressed="false" title="튜너 입력 모니터 음소거">튜너 음소거</button>
-      <div class="field">
-        <span>A4</span>
-        <input type="number" id="tunerRef" class="num" min="415" max="466" step="1" value="440">
-        <span class="unit">Hz</span>
-      </div>
     </div>
     <div class="tuner" id="tunerPanel" hidden>
-      <div class="tuner-leds" id="tunerNeedle" aria-label="튜닝 편차"></div>
-      <div class="tuner-scale"><span>♭ −50¢</span><span>0¢</span><span>+50¢ ♯</span></div>
-      <div class="tuner-info">
-        <span class="tuner-read"><span class="tuner-note" id="tunerNote">—</span><span class="tuner-oct" id="tunerOct"></span></span>
-        <span id="tunerCents"></span><span id="tunerHz"></span>
+      <div class="tuner-meter">
+        <div class="tuner-leds" id="tunerNeedle" aria-label="튜닝 편차"></div>
+        <div class="tuner-scale"><span>♭ −50¢</span><span>0¢</span><span>+50¢ ♯</span></div>
+        <div class="tuner-info">
+          <span class="tuner-read"><span class="tuner-note" id="tunerNote">—</span><span class="tuner-oct" id="tunerOct"></span></span>
+          <span id="tunerCents"></span><span id="tunerHz"></span>
+        </div>
+      </div>
+      <div class="tuner-controls">
+        <label class="tuner-ref"><span>A4</span><input type="number" id="tunerRef" class="num" min="415" max="466" step="1" value="440"><span>Hz</span></label>
+        <button class="btn mute-btn" id="btnTunerMute" type="button" aria-pressed="false" title="튜너 입력 모니터 음소거">튜너 음소거</button>
       </div>
     </div>
   </section>

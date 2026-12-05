@@ -302,10 +302,15 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
 #inVol{width:90px}
 
 .tuner{
-  display:flex;flex-direction:column;gap:1px;
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;
   padding:5px 8px 3px;border-top:1px solid var(--line);
 }
 .tuner[hidden]{display:none}
+.tuner-meter{display:flex;flex-direction:column;gap:1px;min-width:0}
+.tuner-controls{display:flex;flex-direction:column;align-items:stretch;gap:4px;width:88px}
+.tuner-ref{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:3px;color:var(--dim);font-size:9px}
+.tuner-ref .num{width:100%;min-width:0;padding:3px 2px;font-size:10px}
+.tuner-controls .mute-btn{width:88px;min-width:0;padding:4px 2px;font-size:9px;white-space:nowrap}
 .tuner-leds{display:flex;align-items:flex-end;gap:3px;height:22px;width:100%}
 .tuner-leds i{flex:1;min-width:0;height:55%;border-radius:2px;background:var(--line);transition:background .08s,box-shadow .08s}
 .tuner-leds i.t5{height:75%}.tuner-leds i.t10{height:90%}
