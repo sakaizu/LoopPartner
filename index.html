@@ -155,6 +155,15 @@
 
     <div class="sep"></div>
 
+    <div class="field">
+      <span>조옮김</span>
+      <button class="btn step" id="btnTransposeDown" aria-label="한 반음 내리기" disabled>−</button>
+      <output class="num-ro" id="transposeValue" aria-label="현재 조옮김">0</output>
+      <button class="btn step" id="btnTransposeUp" aria-label="한 반음 올리기" disabled>+</button>
+    </div>
+
+    <div class="sep"></div>
+
     <div class="time"><span id="tCur">00:00.00</span> / <span id="tTot">00:00.00</span></div>
 
     <div class="spacer"></div>
@@ -253,6 +262,7 @@
 <input type="file" id="loopInput" accept=".json,application/json" hidden>
 <audio id="audio" preload="auto"></audio>
 
+  <script src="vendor/SignalsmithStretch.js"></script>
   <script src="app.js"></script>
   <script src="input.js"></script>
   <script src="recording.js"></script>

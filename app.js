@@ -181,6 +181,8 @@ async function loadFile(file, opts = {}) {
   if (!file) return null;
   if ((recordingHasChanges() || recordingTake) && !confirm('저장하지 않은 기타 녹음이 있습니다. 다른 음원을 열까요?')) return null;
   resetRecordingTrack();
+  practiceName.disabled = true;
+  setTranspose(0);
   toast('디코딩 중…');
 
   if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
@@ -194,7 +196,6 @@ async function loadFile(file, opts = {}) {
   state.projectId = opts.projectId || null;
   state.fileKey   = `looppartner:${file.name}:${file.size}`;
   practiceName.value = file.name.replace(/\.[^.]+$/, '').slice(0, 200);
-  practiceName.disabled = true;
 
   try {
     const buf = await file.arrayBuffer();
@@ -250,6 +251,7 @@ async function loadFile(file, opts = {}) {
   renderSlots();
   fitView();
   practiceName.disabled = false;
+  updateTransposeControls();
   updateRecordingUI();
   savedPracticeName = practiceName.value;
   markDirty(false);
@@ -778,6 +780,7 @@ wavePanel.addEventListener('drop', (e) => {
 function togglePlay(restartLoop = false) {
   if (!audio.src) return;
   if (audio.paused) {
+    resumeTransposeContext();
     const lp = state.loops[state.active];
     if (state.loopEnabled && lp &&
         (restartLoop || audio.currentTime < lp.start || audio.currentTime >= lp.end - 0.01)) {
@@ -799,6 +802,84 @@ function applyRate() {
   audio.webkitPreservesPitch = keep;
   metroUpdateEff();
 }
+
+const transposeDown = $('btnTransposeDown');
+const transposeUp = $('btnTransposeUp');
+const transposeLimit = 12;
+let transposeSemitones = 0;
+let transposeContext;
+let transposeGraph;
+let transposeUnavailable = false;
+
+function updateTransposeControls() {
+  const disabled = practiceName.disabled || transposeUnavailable;
+  transposeDown.disabled = disabled || transposeSemitones <= -transposeLimit;
+  transposeUp.disabled = disabled || transposeSemitones >= transposeLimit;
+  const value = transposeSemitones > 0 ? `+${transposeSemitones}` : transposeSemitones;
+  $('transposeValue').value = String(value);
+}
+
+function resumeTransposeContext() {
+  if (transposeContext && transposeContext.state !== 'running') {
+    transposeContext.resume().catch(console.warn);
+  }
+}
+
+function updateTransposeRoute() {
+  if (!transposeGraph) return;
+  const { source, processor } = transposeGraph;
+  const semitones = transposeSemitones;
+  if (semitones) processor.schedule({ semitones });
+  if (transposeGraph.shifted === Boolean(semitones)) return;
+
+  // The media element remains the clock for loops, seeks, speed and recording.
+  source.disconnect();
+  if (semitones) {
+    processor.connect(transposeContext.destination);
+    source.connect(processor);
+  } else {
+    processor.disconnect();
+    source.connect(transposeContext.destination);
+  }
+  transposeGraph.shifted = Boolean(semitones);
+}
+
+async function initTranspose() {
+  try {
+    transposeContext = new AudioContext();
+    resumeTransposeContext();
+    const processor = await SignalsmithStretch(transposeContext);
+    await processor.configure({ blockMs: 40 });
+    await processor.start({ semitones: transposeSemitones });
+    const source = transposeContext.createMediaElementSource(audio);
+    transposeGraph = { source, processor };
+    updateTransposeRoute();
+  } catch (error) {
+    console.warn('Transpose initialization failed', error);
+    transposeContext?.close().catch(console.warn);
+    transposeContext = null;
+    transposeUnavailable = true;
+    setTranspose(0);
+    toast('이 환경에서는 조옮김을 사용할 수 없습니다');
+  }
+}
+
+function setTranspose(value) {
+  transposeSemitones = !transposeUnavailable && Number.isInteger(value)
+    ? clamp(value, -transposeLimit, transposeLimit)
+    : 0;
+  updateTransposeControls();
+  if (transposeSemitones && !transposeContext) initTranspose();
+  updateTransposeRoute();
+}
+
+function nudgeTranspose(step) {
+  setTranspose(transposeSemitones + step);
+  persist();
+}
+
+transposeDown.onclick = () => nudgeTranspose(-1);
+transposeUp.onclick = () => nudgeTranspose(1);
 
 fileInput.onchange     = (e) => e.target.files[0] && loadFile(e.target.files[0]);
 $('btnPlay').onclick   = () => togglePlay();
@@ -838,7 +919,7 @@ $('volRange').oninput = (e) => {
 };
 audio.volume = 0.8;
 
-audio.addEventListener('play',  () => { $('btnPlay').textContent = '❚❚'; });
+audio.addEventListener('play',  () => { resumeTransposeContext(); $('btnPlay').textContent = '❚❚'; });
 audio.addEventListener('pause', () => { $('btnPlay').textContent = '▶'; });
 
 /* ── 재생 루프 감시 ── */
@@ -873,6 +954,7 @@ function loopData() {
     size: state.fileSize,
     duration: +state.duration.toFixed(3),
     rate: parseFloat($('rateNum').value),
+    transpose: transposeSemitones,
     savedAt: new Date().toISOString(),
     activeLoopSet: state.activeLoopSet,
     loopSets: state.loopSets.map((set) => ({
@@ -915,6 +997,7 @@ function applyLoopData(data) {
     $('rateRange').value = clamp(data.rate, 25, 150);
     applyRate();
   }
+  setTranspose(data.transpose);
   renderLoopSets();
   renderSlots();
   drawWave();

@@ -42,7 +42,9 @@
       "input.js",
       "recording.js",
       "recording-processor.js",
-      "styles.css"
+      "styles.css",
+      "vendor/SignalsmithStretch.js",
+      "vendor/SignalsmithStretch.LICENSE.txt"
     ],
     "asar": true
   }
