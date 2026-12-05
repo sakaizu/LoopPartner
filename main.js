@@ -45,6 +45,7 @@ function waitForServer() {
 function setupMediaPermissions() {
   const origin = `http://localhost:${PORT}`;
   const isOurs = (url) => typeof url === 'string' && url.startsWith(origin);
+  let microphoneRequest;
 
   session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
     permission === 'media' && isOurs(requestingOrigin));
@@ -53,9 +54,13 @@ function setupMediaPermissions() {
     if (permission !== 'media' || !isOurs(details.requestingUrl || wc.getURL())) return callback(false);
     if (process.platform !== 'darwin') return callback(true);
     try {
-      const wantsAudio = !details.mediaTypes || details.mediaTypes.includes('audio');
-      const ok = wantsAudio ? await systemPreferences.askForMediaAccess('microphone') : false;
-      callback(ok);
+      if (details.mediaTypes && !details.mediaTypes.includes('audio')) return callback(false);
+      const status = systemPreferences.getMediaAccessStatus('microphone');
+      if (!microphoneRequest && status !== 'not-determined') return callback(status === 'granted');
+      microphoneRequest ??= systemPreferences.askForMediaAccess('microphone').finally(() => {
+        microphoneRequest = undefined;
+      });
+      callback(await microphoneRequest);
     } catch {
       callback(false);
     }
