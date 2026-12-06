@@ -189,6 +189,9 @@ body{
   transition:background .12s,border-color .12s;
 }
 .slot:hover{background:#2f2f2f}
+.slot.filled{cursor:grab}
+.slot.dragging{opacity:.45;cursor:grabbing}
+.slot.drop-target{outline:2px solid var(--accent);outline-offset:1px}
 .slot .dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--c);opacity:.35}
 .slot.filled .dot{opacity:1}
 .slot .label{

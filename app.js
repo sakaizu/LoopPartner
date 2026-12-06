@@ -737,15 +737,17 @@ function deleteLoopSet(index) {
   renderLoopSets().focus();
   persist();
 }
+let draggedSlot = null;
 
 function renderSlots() {
+  draggedSlot = null;
   slotsEl.innerHTML = '';
   state.loops.forEach((lp, i) => {
     const el = document.createElement('div');
     el.className = 'slot' + (lp ? ' filled' : '') + (i === state.active ? ' active' : '');
     el.style.setProperty('--c', COLORS[i]);
     el.title = lp
-      ? `${lp.name}  ${fmt(lp.start)} → ${fmt(lp.end)}  (더블클릭: 이름 변경)`
+      ? `${lp.name}  ${fmt(lp.start)} → ${fmt(lp.end)}  (드래그: 순서 변경 · 더블클릭: 이름 변경)`
       : `Loop ${i + 1} — 비어 있음. 선택 후 파형을 드래그하세요`;
 
     el.innerHTML =
@@ -762,11 +764,53 @@ function renderSlots() {
     el.addEventListener('dblclick', (e) => {
       if (!e.target.closest('button, input')) renameSlot(i, el);
     });
+    el.draggable = Boolean(lp);
+    el.addEventListener('dragstart', (e) => {
+      if (!lp || e.target !== el || el.querySelector('.edit')) {
+        e.preventDefault();
+        return;
+      }
+      draggedSlot = i;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', lp.name);
+      el.classList.add('dragging');
+    });
+    el.addEventListener('dragover', (e) => {
+      if (draggedSlot === null || draggedSlot === i) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      el.classList.add('drop-target');
+    });
+    el.addEventListener('dragleave', (e) => {
+      if (!el.contains(e.relatedTarget)) el.classList.remove('drop-target');
+    });
+    el.addEventListener('drop', (e) => {
+      if (draggedSlot === null || draggedSlot === i) return;
+      e.preventDefault();
+      moveLoop(draggedSlot, i);
+    });
+    el.addEventListener('dragend', () => {
+      draggedSlot = null;
+      el.classList.remove('dragging');
+      slotsEl.querySelector('.drop-target')?.classList.remove('drop-target');
+    });
     slotsEl.appendChild(el);
   });
 
   const n = state.loops.filter(Boolean).length;
   $('loopCount').textContent = `${n} / ${SLOT_COUNT}`;
+}
+
+function moveLoop(from, to) {
+  const active = state.active;
+  const [loop] = state.loops.splice(from, 1);
+  state.loops.splice(to, 0, loop);
+  if (active === from) state.active = to;
+  else if (from < active && active <= to) state.active--;
+  else if (to <= active && active < from) state.active++;
+  persist();
+  renderSlots();
+  drawWave();
 }
 
 function escapeHtml(s) {
@@ -783,7 +827,7 @@ function renameSlot(i, el) {
     lp.name = name || `Loop ${i + 1}`;
     persist();
     label.textContent = lp.name;
-    el.title = `${lp.name}  ${fmt(lp.start)} → ${fmt(lp.end)}  (더블클릭: 이름 변경)`;
+    el.title = `${lp.name}  ${fmt(lp.start)} → ${fmt(lp.end)}  (드래그: 순서 변경 · 더블클릭: 이름 변경)`;
   });
 }
 
@@ -857,6 +901,7 @@ function setLoop(i, start, end) {
   persist();
   renderSlots();
   drawWave();
+  return state.loops[i];
 }
 
 function setLoopEnabled(on) {
@@ -954,10 +999,15 @@ wavePanel.addEventListener('pointerup', (e) => {
 
   if (moved < 4 && d.mode === 'new') {
     audio.currentTime = xToTime(e.offsetX);   // 단순 클릭 = 탐색
-  } else {
-    setLoop(state.active, d.start, d.end);
-    audio.currentTime = Math.min(d.start, d.end);
-    setLoopEnabled(true);
+  } else if (moved >= 4) {
+    const editingDuringPlayback = !audio.paused && Boolean(state.loops[state.active]);
+    const loop = setLoop(state.active, d.start, d.end);
+    if (loop) {
+      if (!editingDuringPlayback || audio.currentTime < loop.start || audio.currentTime >= loop.end) {
+        audio.currentTime = loop.start;
+      }
+      setLoopEnabled(true);
+    }
   }
   drawOverlay();
 });
