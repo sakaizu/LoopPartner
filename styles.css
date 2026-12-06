@@ -192,6 +192,11 @@ body{
 .slot.filled{cursor:grab}
 .slot.dragging{opacity:.45;cursor:grabbing}
 .slot.drop-target{outline:2px solid var(--accent);outline-offset:1px}
+.slot .slot-key{
+  flex:none;min-width:12px;padding:1px 2px;border-radius:3px;text-align:center;
+  background:rgba(255,255,255,.08);color:#ccc;font:10px/1.2 ui-monospace,monospace;
+}
+.slot.active .slot-key{background:rgba(0,0,0,.16);color:#111}
 .slot .dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--c);opacity:.35}
 .slot.filled .dot{opacity:1}
 .slot .label{

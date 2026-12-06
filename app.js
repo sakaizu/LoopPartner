@@ -751,6 +751,7 @@ function renderSlots() {
       : `Loop ${i + 1} — 비어 있음. 선택 후 파형을 드래그하세요`;
 
     el.innerHTML =
+      `<kbd class="slot-key">${(i + 1) % 10}</kbd>` +
       `<span class="dot"></span><span class="label">${escapeHtml(lp ? lp.name : `Loop ${i + 1}`)}</span>` +
       (lp ? `<button type="button" class="rename" aria-label="루프 ${i + 1} 이름 변경" title="이름 변경">✎</button>
              <button type="button" class="clear" aria-label="루프 ${i + 1} 삭제" title="이 루프 지우기">✕</button>` : '');
