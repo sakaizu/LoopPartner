@@ -170,24 +170,21 @@
 
     <div class="spacer"></div>
 
-    <div class="loopinfo" id="loopInfo">루프 없음</div>
-
-    <div class="sep"></div>
-
     <button class="btn save" id="btnSave" title="음원 + 루프를 library/ 에 저장 (⌘S)">💾 저장</button>
     <button class="btn" id="btnLibrary" title="저장된 연습 목록 열기 (⌘O)">📚 라이브러리</button>
   </footer>
 
   <!-- ───────────────── LoopSet 및 루프 슬롯 ───────────────── -->
-  <section class="loopbar">
+  <section class="loopbar" aria-label="루프 프리셋">
     <div class="loopbar-head">
-      <label for="loopSetSelect">LoopSet</label>
-      <select class="btn" id="loopSetSelect"></select>
-      <button class="btn" type="button" id="btnRenameLoopSet">이름 변경</button>
-      <button class="btn" type="button" id="btnAddLoopSet">+ LoopSet</button>
+      <div class="loopset-switcher" role="group" aria-label="LoopSet 전환">
+        <button class="loopset-tab loopset-add" type="button" id="btnAddLoopSet" aria-label="LoopSet 추가" title="LoopSet 추가">+</button>
+      </div>
       <span class="count" id="loopCount">0 / 10</span>
     </div>
-    <div class="slots" id="slots"></div>
+    <div class="loopbar-body">
+      <div class="slots" id="slots"></div>
+    </div>
   </section>
 
 </div>

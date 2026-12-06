@@ -598,12 +598,104 @@ function drawOverlay() {
    루프 슬롯 UI
    ============================================================ */
 function renderLoopSets() {
-  const select = $('loopSetSelect');
-  select.replaceChildren(...state.loopSets.map((set, i) => new Option(set.name, i)));
-  select.value = state.activeLoopSet;
-  for (const control of [select, $('btnAddLoopSet'), $('btnRenameLoopSet')]) {
-    control.disabled = !state.duration;
-  }
+  const add = $('btnAddLoopSet');
+  const switcher = add.parentElement;
+  const canEdit = !!state.duration;
+  const canReorder = canEdit && state.loopSets.length > 1;
+  const tabs = state.loopSets.map((set, index) => {
+    const item = document.createElement('div');
+    item.className = 'loopset-item';
+    item.innerHTML = `
+      <button type="button" class="loopset-tab" aria-controls="slots"></button>
+      <button type="button" class="rename" title="이름 변경">✎</button>
+      <button type="button" class="clear" title="루프셋 삭제">✕</button>`;
+    const [tab, rename, clear] = item.children;
+    tab.setAttribute('aria-pressed', index === state.activeLoopSet);
+    tab.disabled = !canEdit;
+    if (canReorder) tab.classList.add('reorderable');
+    rename.disabled = !canEdit;
+    clear.disabled = !canEdit || state.loopSets.length === 1;
+    if (state.loopSets.length === 1) clear.title = '루프셋은 하나 이상 필요합니다';
+    const renderName = () => {
+      tab.textContent = tab.title = set.name;
+      rename.setAttribute('aria-label', `${set.name} 이름 변경`);
+      clear.setAttribute('aria-label', `${set.name} 삭제`);
+    };
+    renderName();
+    let drag;
+    let wasDragged = false;
+    tab.onclick = (event) => {
+      if (wasDragged && event.detail > 0) return;
+      if (index !== state.activeLoopSet) selectLoopSet(index).focus();
+    };
+    if (canReorder) {
+      tab.onpointerdown = (event) => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        wasDragged = false;
+        drag = { pointerId: event.pointerId, startX: event.clientX, target: null };
+        tab.setPointerCapture(event.pointerId);
+      };
+      const updateDropTarget = (event) => {
+        if (drag.target) delete drag.target.dataset.dropEdge;
+        drag.target = null;
+        const bounds = switcher.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX >= bounds.right ||
+            event.clientY < bounds.top || event.clientY >= bounds.bottom) return;
+
+        const before = tabs.findIndex((candidate) => {
+          const rect = candidate.getBoundingClientRect();
+          return event.clientX < rect.left + rect.width / 2;
+        });
+        const insertion = before === -1 ? tabs.length : before;
+        drag.destination = insertion > index ? insertion - 1 : insertion;
+        if (drag.destination === index) return;
+
+        drag.target = before === -1 ? tabs.at(-1) : tabs[before];
+        drag.target.dataset.dropEdge = before === -1 ? 'after' : 'before';
+      };
+      tab.onpointermove = (event) => {
+        if (drag?.pointerId !== event.pointerId) return;
+        if (!wasDragged && Math.abs(event.clientX - drag.startX) < 6) return;
+        wasDragged = true;
+        item.classList.add('dragging');
+        updateDropTarget(event);
+      };
+      const finishDrag = (event) => {
+        if (drag?.pointerId !== event.pointerId) return;
+        if (event.type === 'pointerup' && wasDragged) updateDropTarget(event);
+        const destination = event.type === 'pointerup' && drag.target ? drag.destination : index;
+        if (drag.target) delete drag.target.dataset.dropEdge;
+        drag = null;
+        item.classList.remove('dragging');
+        if (destination === index) return;
+        moveLoopSet(index, destination);
+        switcher.children[destination].firstElementChild.focus({ preventScroll: true });
+      };
+      tab.onpointerup = finishDrag;
+      tab.onpointercancel = finishDrag;
+      tab.onlostpointercapture = finishDrag;
+    }
+    rename.onclick = () => editName(tab, set.name, 'LoopSet 이름', (name) => {
+      if (!name) return;
+      set.name = name;
+      renderName();
+      persist();
+    });
+    clear.onclick = () => deleteLoopSet(index);
+    return item;
+  });
+  switcher.replaceChildren(...tabs, add);
+  add.disabled = !canEdit;
+  return tabs[state.activeLoopSet].firstElementChild;
+}
+
+function moveLoopSet(from, to) {
+  const activeSet = state.loopSets[state.activeLoopSet];
+  const [moved] = state.loopSets.splice(from, 1);
+  state.loopSets.splice(to, 0, moved);
+  state.activeLoopSet = state.loopSets.indexOf(activeSet);
+  renderLoopSets();
+  persist();
 }
 
 function selectLoopSet(index) {
@@ -612,26 +704,39 @@ function selectLoopSet(index) {
   const first = state.loops.findIndex(Boolean);
   if (first === -1) audio.pause();
   state.active = Math.max(0, first);
-  renderLoopSets();
+  const tab = renderLoopSets();
   renderSlots();
   selectSlot(state.active, true);
   persist();
+  return tab;
 }
 
-$('loopSetSelect').onchange = (event) => selectLoopSet(Number(event.target.value));
 $('btnAddLoopSet').onclick = () => {
   const index = state.loopSets.length;
-  state.loopSets.push(createLoopSet(index));
-  selectLoopSet(index);
+  const names = new Set(state.loopSets.map((set) => set.name));
+  let nameIndex = index;
+  while (names.has(`LoopSet ${nameIndex + 1}`)) nameIndex++;
+  state.loopSets.push(createLoopSet(nameIndex));
+  selectLoopSet(index).focus();
+  $('btnAddLoopSet').scrollIntoView({ block: 'nearest', inline: 'nearest' });
 };
-$('btnRenameLoopSet').onclick = () => {
-  const set = state.loopSets[state.activeLoopSet];
-  editName($('loopSetSelect'), set.name, 'LoopSet 이름', (name) => {
-    set.name = name || createLoopSet(state.activeLoopSet).name;
-    renderLoopSets();
-    persist();
-  });
-};
+
+function deleteLoopSet(index) {
+  if (state.loopSets.length === 1) return;
+  const set = state.loopSets[index];
+  const message = `"${set.name}" 루프셋을 삭제할까요?`;
+  const detail = set.loops.some(Boolean) ? '\n이 루프셋에 들어 있는 루프도 함께 삭제됩니다.' : '';
+  if (!confirm(message + detail)) return;
+
+  state.loopSets.splice(index, 1);
+  if (index === state.activeLoopSet) {
+    selectLoopSet(Math.min(index, state.loopSets.length - 1)).focus();
+    return;
+  }
+  if (index < state.activeLoopSet) state.activeLoopSet--;
+  renderLoopSets().focus();
+  persist();
+}
 
 function renderSlots() {
   slotsEl.innerHTML = '';
@@ -662,7 +767,6 @@ function renderSlots() {
 
   const n = state.loops.filter(Boolean).length;
   $('loopCount').textContent = `${n} / ${SLOT_COUNT}`;
-  updateLoopInfo();
 }
 
 function escapeHtml(s) {
@@ -680,7 +784,6 @@ function renameSlot(i, el) {
     persist();
     label.textContent = lp.name;
     el.title = `${lp.name}  ${fmt(lp.start)} → ${fmt(lp.end)}  (더블클릭: 이름 변경)`;
-    updateLoopInfo();
   });
 }
 
@@ -719,7 +822,6 @@ function selectSlot(i, seek) {
     revealLoop(lp);
   }
   [...slotsEl.children].forEach((el, index) => el.classList.toggle('active', index === i));
-  updateLoopInfo();
   drawWave();
 }
 
@@ -755,13 +857,6 @@ function setLoop(i, start, end) {
   persist();
   renderSlots();
   drawWave();
-}
-
-function updateLoopInfo() {
-  const lp = state.loops[state.active];
-  $('loopInfo').textContent = lp
-    ? `▶ ${lp.name}   ${fmt(lp.start)} → ${fmt(lp.end)}   (${(lp.end - lp.start).toFixed(2)}s)`
-    : `Loop ${state.active + 1} 선택됨 — 파형에서 드래그하여 구간 지정`;
 }
 
 function setLoopEnabled(on) {
@@ -1580,11 +1675,14 @@ async function importLoopFile(file) {
    키보드 단축키
    ============================================================ */
 document.addEventListener('keydown', (e) => {
-  if (importDialog.open || youtubeDialog.open || libraryEdit.open) return;
+  if (e.defaultPrevented || e.isComposing || importDialog.open || youtubeDialog.open || libraryEdit.open) return;
   const k = e.key;
-  if (e.isComposing) return;
-  const recordingVolumeShortcut = e.target.id === 'recordingVolume' && (k === ' ' || k.toLowerCase() === 'r');
-  if (!recordingVolumeShortcut && e.target.closest('input, select, textarea, [contenteditable]')) return;
+  const libOpen = !$('libModal').classList.contains('hidden');
+  const playbackControl = k === ' ' && !libOpen && !e.metaKey && !e.ctrlKey && !e.altKey &&
+    e.target.matches('input[type="range"], input[type="number"], select');
+  const recordingVolumeShortcut = e.target.id === 'recordingVolume' && k.toLowerCase() === 'r';
+  if (!playbackControl && !recordingVolumeShortcut &&
+      e.target.closest('input, select, textarea, [contenteditable]')) return;
 
   // ⌘S 저장 · ⌘O 라이브러리
   if ((e.metaKey || e.ctrlKey) && (k === 's' || k === 'o')) {
@@ -1592,9 +1690,8 @@ document.addEventListener('keydown', (e) => {
     k === 's' ? saveProject() : openLibrary();
     return;
   }
-  if (e.metaKey || e.ctrlKey) return;
+  if (e.metaKey || e.ctrlKey || (k === ' ' && e.altKey)) return;
 
-  const libOpen = !$('libModal').classList.contains('hidden');
   if (libOpen) { if (k === 'Escape') closeLibrary(); return; }
 
   if (k === ' ' || k.toLowerCase() === 'r') {
