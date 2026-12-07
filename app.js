@@ -21,6 +21,8 @@ const MIN_LOOP_SEC = 0.05;
 const MIN_VIEW_SEC = 0.25;   // 최대 확대 배율 한계
 const OVERVIEW_H   = 26;     // 하단 전체보기(네비게이터) 높이
 const RULER_H      = 20;
+const MARKER_H     = 23;
+const WAVE_TOP     = RULER_H + MARKER_H;
 
 /* ── 상태 ─────────────────────────────────────────────── */
 const state = {
@@ -28,6 +30,7 @@ const state = {
   fileKey: '',
   duration: 0,
   peaks: null,                               // Float32Array [min,max, min,max, ...]
+  markers: [],
   loopSets: [createLoopSet(0)],
   activeLoopSet: 0,
   get loops() { return this.loopSets[this.activeLoopSet].loops; },
@@ -52,6 +55,12 @@ const audio       = $('audio');
 const wavePanel   = $('wavePanel');
 const waveCanvas  = $('waveCanvas');
 const overlay     = $('overlayCanvas');
+const markerTrack = $('markerTrack');
+const markerLabels = $('markerLabels');
+const addMarkerButton = $('btnAddMarker');
+wavePanel.style.setProperty('--ruler-height', RULER_H + 'px');
+wavePanel.style.setProperty('--marker-height', MARKER_H + 'px');
+wavePanel.style.setProperty('--overview-height', OVERVIEW_H + 'px');
 const wctx        = waveCanvas.getContext('2d');
 const octx        = overlay.getContext('2d');
 const fileInput   = $('fileInput');
@@ -187,8 +196,9 @@ const W = () => wavePanel.clientWidth;
 const H = () => wavePanel.clientHeight;
 
 /* 파형 영역 = 눈금자 아래 ~ 네비게이터 위 */
-const waveH  = () => Math.max(24, H() - RULER_H - OVERVIEW_H);
+const waveH  = () => Math.max(24, H() - WAVE_TOP - OVERVIEW_H);
 const ovTop  = () => H() - OVERVIEW_H;
+const panelX = (e) => e.clientX - wavePanel.getBoundingClientRect().left - wavePanel.clientLeft;
 
 /* 보이는 범위 ↔ 화면 좌표 */
 const viewSpan = () => (state.view.end - state.view.start) || state.duration || 1;
@@ -271,7 +281,7 @@ wavePanel.addEventListener('wheel', (e) => {
   }
   // 트랙패드 핀치는 ctrlKey가 붙어서 들어온다 → 조금 더 민감하게
   const factor = clamp(Math.pow(1.0025, e.deltaY * (e.ctrlKey ? 2.5 : 1)), 0.2, 5);
-  zoomAt(e.offsetX, factor);
+  zoomAt(panelX(e), factor);
 }, { passive: false });
 
 /* 휠버튼(가운데 클릭) 자동 스크롤 방지 */
@@ -289,6 +299,11 @@ async function loadFile(file, opts = {}) {
   beginPracticeTime(opts.data);
   resetRecordingTrack();
   practiceName.disabled = true;
+  markerDialog.close();
+  markerDrag = null;
+  markerTrack.hidden = addMarkerButton.disabled = true;
+  state.markers = [];
+  renderMarkers();
   setTranspose(0);
   toast('디코딩 중…');
 
@@ -363,6 +378,7 @@ async function loadFile(file, opts = {}) {
   renderSlots();
   fitView();
   practiceName.disabled = false;
+  markerTrack.hidden = addMarkerButton.disabled = !state.duration;
   updateTransposeControls();
   updateRecordingUI();
   savedPracticeName = practiceName.value;
@@ -417,11 +433,12 @@ function sizeCanvas(cv) {
 
 function drawWave() {
   window.drawRecordingWave?.();
+  positionMarkers();
   const ctx = sizeCanvas(waveCanvas);
   const w = W();
   if (!state.duration) return;
 
-  const top = RULER_H;
+  const top = WAVE_TOP;
   const bh  = waveH();
   const mid = top + bh / 2;
 
@@ -574,10 +591,10 @@ function drawOverlay() {
     const b = Math.max(state.drag.start, state.drag.end);
     const c = COLORS[state.active];
     ctx.fillStyle = hexA(c, 0.28);
-    ctx.fillRect(timeToX(a), RULER_H, timeToX(b) - timeToX(a), bottom - RULER_H);
+    ctx.fillRect(timeToX(a), WAVE_TOP, timeToX(b) - timeToX(a), bottom - WAVE_TOP);
     ctx.fillStyle = c;
-    ctx.fillRect(timeToX(a), RULER_H, 2, bottom - RULER_H);
-    ctx.fillRect(timeToX(b) - 2, RULER_H, 2, bottom - RULER_H);
+    ctx.fillRect(timeToX(a), WAVE_TOP, 2, bottom - WAVE_TOP);
+    ctx.fillRect(timeToX(b) - 2, WAVE_TOP, 2, bottom - WAVE_TOP);
   }
 
   const x = timeToX(audio.currentTime);
@@ -585,7 +602,7 @@ function drawOverlay() {
     ctx.fillStyle = '#fff';
     ctx.fillRect(x - 1, 0, 2, bottom);
     ctx.beginPath();
-    ctx.arc(x, RULER_H + 6, 5, 0, Math.PI * 2);
+    ctx.arc(x, WAVE_TOP + 6, 5, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -921,6 +938,113 @@ function jumpLoop(dir) {
   selectSlot(next, true);
 }
 
+/* ── 음원 마커 ── */
+const markerDialog = $('markerDialog');
+const markerName = $('markerName');
+let markerDraft = null;
+let markerDrag = null;
+
+function openMarkerEditor(time, marker = null) {
+  if (addMarkerButton.disabled) return;
+  markerDraft = { time, marker };
+  $('markerTitle').textContent = marker ? '마커 이름 변경' : '마커 추가';
+  $('markerDelete').hidden = !marker;
+  markerName.setCustomValidity('');
+  markerName.value = marker?.name ?? '마커 ' + (state.markers.length + 1);
+  markerDialog.showModal();
+  markerName.select();
+}
+
+addMarkerButton.onclick = () => {
+  addMarkerButton.blur();
+  const time = audio.currentTime;
+  if (time < state.view.start || time > state.view.end) centerOn(time);
+  openMarkerEditor(time);
+};
+$('markerLane').ondblclick = (e) => openMarkerEditor(xToTime(panelX(e)));
+$('markerCancel').onclick = () => markerDialog.close();
+markerName.oninput = () => markerName.setCustomValidity('');
+$('markerForm').onsubmit = (e) => {
+  e.preventDefault();
+  const name = markerName.value.trim();
+  if (!name) {
+    markerName.setCustomValidity('마커 이름을 입력해 주세요.');
+    markerName.reportValidity();
+    return;
+  }
+  const { time, marker } = markerDraft;
+  if (marker) marker.name = name;
+  else state.markers.push({ time, name });
+  markerDialog.close();
+  renderMarkers();
+  persist();
+};
+$('markerDelete').onclick = () => {
+  state.markers = state.markers.filter((marker) => marker !== markerDraft.marker);
+  markerDialog.close();
+  renderMarkers();
+  persist();
+};
+
+function positionMarkers() {
+  const width = W();
+  state.markers.forEach((marker, index) => {
+    const el = markerLabels.children[index];
+    const time = markerDrag?.marker === marker ? markerDrag.time : marker.time;
+    const x = timeToX(time);
+    el.hidden = x < 0 || x > width;
+    el.style.left = Math.min(x, width - 1) + 'px';
+    el.classList.toggle('flip', x > width - 145 && x > width / 2);
+    el.classList.toggle('dragging', markerDrag?.marker === marker && markerDrag.moved);
+  });
+}
+
+function renderMarkers() {
+  markerLabels.replaceChildren(...state.markers.map((marker) => {
+    const el = document.createElement('div');
+    el.className = 'track-marker';
+    const flag = document.createElement('span');
+    flag.className = 'marker-flag';
+    const label = document.createElement('span');
+    label.textContent = marker.name;
+    const describe = () => {
+      flag.title = `${marker.name} · ${fmt(marker.time)} (더블클릭하여 이름 변경)`;
+    };
+    describe();
+    flag.append(label);
+    el.append(flag);
+    flag.ondblclick = () => openMarkerEditor(marker.time, marker);
+
+    flag.onpointerdown = (e) => {
+      if (e.button !== 0 || e.altKey || markerDrag) return;
+      flag.setPointerCapture(e.pointerId);
+      markerDrag = { marker, pointerId: e.pointerId, x: panelX(e), time: marker.time, moved: false };
+    };
+    flag.onpointermove = (e) => {
+      if (markerDrag?.pointerId !== e.pointerId) return;
+      const dx = panelX(e) - markerDrag.x;
+      if (!markerDrag.moved && Math.abs(dx) < 4) return;
+      markerDrag.moved = true;
+      markerDrag.time = xToTime(clamp(timeToX(marker.time) + dx, 0, W()));
+      positionMarkers();
+    };
+    const finishDrag = (e) => {
+      if (markerDrag?.pointerId !== e.pointerId) return;
+      const time = markerDrag.time;
+      markerDrag = null;
+      if (e.type === 'pointerup' && time !== marker.time) {
+        marker.time = time;
+        describe();
+        persist();
+      }
+      positionMarkers();
+    };
+    flag.onpointerup = flag.onlostpointercapture = finishDrag;
+    return el;
+  }));
+  positionMarkers();
+}
+
 /* ============================================================
    파형 드래그 인터랙션
    ============================================================ */
@@ -928,8 +1052,10 @@ let pointerDownX = null;
 
 wavePanel.addEventListener('pointerdown', (e) => {
   if (!state.duration) return;
+  if (e.button !== 0 && e.button !== 1) return;
+  if (markerTrack.contains(e.target) && e.button !== 1 && !e.altKey) return;
   try { wavePanel.setPointerCapture(e.pointerId); } catch { /* 캡처 실패해도 진행 */ }
-  const x = e.offsetX;
+  const x = panelX(e);
   pointerDownX = x;
 
   // 휠버튼(또는 Alt+드래그) → 패닝
@@ -1189,7 +1315,7 @@ function tick() {
       audio.currentTime = lp.start;
     }
     // 확대 상태에서 재생헤드가 화면을 벗어나면 따라간다
-    if (!audio.paused && !state.pan && !state.drag &&
+    if (!audio.paused && !state.pan && !state.drag && !markerDrag && !markerDialog.open &&
         (audio.currentTime < state.view.start || audio.currentTime > state.view.end)) {
       centerOn(audio.currentTime);
     }
@@ -1215,6 +1341,7 @@ function loopData() {
     transpose: transposeSemitones,
     savedAt: new Date().toISOString(),
     activeLoopSet: state.activeLoopSet,
+    markers: state.markers.map(({ time, name }) => ({ time, name })),
     loopSets: state.loopSets.map((set) => ({
       name: set.name,
       loops: set.loops.map((lp, i) => (lp ? {
@@ -1250,6 +1377,12 @@ function applyLoopData(data) {
   const active = data.activeLoopSet;
   state.activeLoopSet = Number.isInteger(active) && active >= 0 && active < sets.length ? active : 0;
   state.active = Math.max(0, state.loops.findIndex(Boolean));
+  markerDrag = null;
+  state.markers = (Array.isArray(data.markers) ? data.markers : []).flatMap((marker) => {
+    if (!Number.isFinite(marker?.time) || typeof marker.name !== 'string' || !marker.name.trim()) return [];
+    return [{ time: clamp(marker.time, 0, state.duration), name: marker.name.trim().slice(0, 200) }];
+  });
+  renderMarkers();
   if (data.rate) {
     $('rateNum').value = data.rate;
     $('rateRange').value = clamp(data.rate, 25, 150);
@@ -1455,8 +1588,14 @@ async function saveProject() {
     if (state.objectUrl !== source || state.libDir !== dir) return;
     savedPracticeName = meta.name;
     if (practiceName.value === draft) practiceName.value = meta.name;
-    try { localStorage.setItem(state.fileKey, JSON.stringify(meta)); } catch { /* 용량 초과 무시 */ }
-    markDirty(practiceName.value !== savedPracticeName);
+    const current = loopData();
+    const markersChanged = JSON.stringify(current.markers) !== JSON.stringify(meta.markers);
+    markDirty(markersChanged || practiceName.value !== savedPracticeName);
+    if (markersChanged) {
+      persist();
+    } else {
+      try { localStorage.setItem(state.fileKey, JSON.stringify(current)); } catch { /* 용량 초과 무시 */ }
+    }
     toast('저장했습니다');
   } catch (err) {
     console.error(err);
@@ -1726,7 +1865,7 @@ async function importLoopFile(file) {
    키보드 단축키
    ============================================================ */
 document.addEventListener('keydown', (e) => {
-  if (e.defaultPrevented || e.isComposing || importDialog.open || youtubeDialog.open || libraryEdit.open) return;
+  if (e.defaultPrevented || e.isComposing || importDialog.open || youtubeDialog.open || libraryEdit.open || markerDialog.open) return;
   const k = e.key;
   const libOpen = !$('libModal').classList.contains('hidden');
   const playbackControl = k === ' ' && !libOpen && !e.metaKey && !e.ctrlKey && !e.altKey &&

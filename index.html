@@ -108,6 +108,10 @@
   <section class="wavepanel" id="wavePanel">
     <canvas id="waveCanvas"></canvas>
     <canvas id="overlayCanvas"></canvas>
+    <div class="marker-track" id="markerTrack" role="group" aria-label="음원 마커" hidden>
+      <div class="marker-lane" id="markerLane" title="빈 위치를 더블클릭하여 마커 추가"></div>
+      <div class="marker-labels" id="markerLabels"></div>
+    </div>
     <div class="drophint" id="dropHint">
       <div>
         <strong>음원 파일을 드래그 앤 드롭</strong>
@@ -147,6 +151,7 @@
     <button class="btn" id="btnIn"  title="현재 위치를 루프 시작점으로 (I)">⌐ In</button>
     <button class="btn toggle" id="btnLoop" title="루프 반복 On/Off (L)">⟲ Loop</button>
     <button class="btn" id="btnOut" title="현재 위치를 루프 끝점으로 (O)">Out ¬</button>
+    <button class="btn" id="btnAddMarker" type="button" title="현재 재생 위치에 마커 추가" disabled>＋ 마커</button>
 
     <div class="sep"></div>
 
@@ -201,13 +206,29 @@
     </header>
     <div class="liblist" id="libList"></div>
     <footer>
-      <span class="dimtext">음원 파일과 루프 정보가 함께 저장됩니다</span>
+      <span class="dimtext">음원 파일, 루프, 마커가 함께 저장됩니다</span>
       <div class="spacer"></div>
-      <button class="btn" id="btnExport" title="루프 구간만 .json 파일로 내보내기">⤓ json 내보내기</button>
-      <button class="btn" id="btnImport" title=".json 루프 파일 가져오기">⤒ json 가져오기</button>
+      <button class="btn" id="btnExport" title="루프와 마커를 .json 파일로 내보내기">⤓ json 내보내기</button>
+      <button class="btn" id="btnImport" title=".json 파일에서 루프와 마커 가져오기">⤒ json 가져오기</button>
     </footer>
   </div>
 </div>
+
+<dialog class="sheet edit-dialog" id="markerDialog" aria-labelledby="markerTitle">
+  <form id="markerForm">
+    <header><strong id="markerTitle">마커 추가</strong></header>
+    <div class="youtube-fields">
+      <label for="markerName">마커 이름</label>
+      <input id="markerName" maxlength="200" required autofocus>
+    </div>
+    <footer>
+      <button class="btn" id="markerDelete" type="button" hidden>삭제</button>
+      <div class="spacer"></div>
+      <button class="btn" id="markerCancel" type="button">취소</button>
+      <button class="btn" type="submit">저장</button>
+    </footer>
+  </form>
+</dialog>
 
 <dialog class="sheet edit-dialog" id="importDialog" aria-labelledby="importTitle">
   <header><strong id="importTitle">음원 가져오기</strong></header>

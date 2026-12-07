@@ -96,6 +96,29 @@ body{
 }
 .wavepanel canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #overlayCanvas{pointer-events:none}
+.marker-track,.marker-labels{position:absolute;inset:0;pointer-events:none}
+.marker-track{top:var(--ruler-height);bottom:var(--overview-height)}
+.marker-lane{
+  height:var(--marker-height);background:#292929;border-bottom:1px solid var(--line);
+  cursor:copy;pointer-events:auto;touch-action:none;
+}
+.track-marker{position:absolute;top:0;bottom:0;width:1px;background:#b9a079}
+.marker-flag{
+  position:absolute;top:0;left:0;height:var(--marker-height);
+  display:flex;align-items:center;gap:5px;max-width:145px;
+  padding:0 6px 0 2px;border:0;border-radius:3px;background:#38332d;
+  color:var(--text);font:inherit;font-size:11px;
+  cursor:grab;pointer-events:auto;touch-action:none;
+}
+.marker-flag::before{
+  content:"";flex:none;width:8px;height:10px;background:var(--accent);
+  clip-path:polygon(0 0,100% 50%,0 100%);
+}
+.marker-flag span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.track-marker.flip .marker-flag{left:auto;right:0;flex-direction:row-reverse;padding:0 2px 0 6px}
+.marker-flag:hover{background:#534531}
+.track-marker.dragging{z-index:1}
+.track-marker.dragging .marker-flag{cursor:grabbing}
 .wavepanel.dragover{border-color:var(--accent)}
 .drophint{
   position:absolute;inset:0;display:grid;place-items:center;
@@ -276,7 +299,7 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
 .import-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:14px}
 .import-options .btn{padding:12px}
 .youtube-fields{display:grid;gap:10px;padding:14px;font-size:13px}
-#youtubeUrl,#libraryEditValue{width:100%;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:8px}
+#youtubeUrl,#libraryEditValue,#markerName{width:100%;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:8px}
 .topbar input.filename{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
 .sheet header .path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #youtubeStatus{min-height:1.3em;color:var(--dim)}
