@@ -26,6 +26,9 @@
   const editor = $('midiPreset');
   const palette = $('midiColor');
   const paste = $('midiPastePad');
+  const lastSent = $('midiLastSent');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const flashes = new WeakMap();
   const preferenceStore = window.loopPartnerMidi;
   const emptyPad = (color) => ({ name: '', color, shortcut: '', message: null });
   let presets = [{ name: '프리셋 1', pads: newPads(INITIAL_PADS) }];
@@ -122,13 +125,39 @@
     catch { /* Preferences still work until reload. */ }
   }
 
-  function send(message) {
+  function triggerPad(index) {
+    const button = grid.querySelectorAll('.midi-pad-select')[index];
+    flashes.get(button)?.cancel();
+    flashes.set(button, button.animate([
+      { filter: 'brightness(1.32)', transform: reducedMotion.matches ? 'none' : 'scale(.97)' },
+      { filter: 'brightness(1)', transform: 'none' },
+    ], { duration: 220, easing: 'ease-out' }));
+
+    const preset = presets[activePreset];
+    const { name, message } = preset.pads[index];
+    if (!message) return;
     const output = access?.outputs.get(outputId);
-    if (!message || output?.state !== 'connected') return;
+    if (output?.state !== 'connected') {
+      $('midiStatus').textContent = 'MIDI 출력 장치를 연결하고 선택하세요';
+      return;
+    }
     const bytes = [statusBytes.get(message.type) + message.channel - 1, message.number];
     if (message.type !== 'program') bytes.push(message.value);
-    try { output.send(bytes); }
-    catch { $('midiStatus').textContent = 'MIDI 신호를 보내지 못했습니다'; }
+    try {
+      output.send(bytes);
+      showOutputStatus();
+      const label = name ? `패드 ${padLetter(index)} (${name})` : `패드 ${padLetter(index)}`;
+      lastSent.textContent = `${preset.name} · ${label} · 채널 ${message.channel} · ${describeMessage(message)}`;
+    } catch {
+      $('midiStatus').textContent = 'MIDI 신호를 보내지 못했습니다';
+    }
+  }
+
+  function describeMessage({ type, number, value }) {
+    if (type === 'cc') return `CC ${number} · 값 ${value}`;
+    if (type === 'program') return `Program Change ${number}`;
+    const noteType = type === 'noteOn' && value > 0 ? 'Note On' : 'Note Off';
+    return `${noteType} ${number} · 벨로시티 ${value}`;
   }
 
   function showOutputStatus() {
@@ -241,7 +270,10 @@
     const select = card.firstElementChild;
     paintPad(card, pad, index);
     select.setAttribute('aria-pressed', String(index === selectedPad));
-    select.onclick = () => selectPad(index);
+    select.onclick = () => {
+      selectPad(index);
+      triggerPad(index);
+    };
     attachDrag(select, card, 'pad', index, swapPads);
     return card;
   }
@@ -428,10 +460,10 @@
         document.querySelector('dialog[open]') || !$('libModal').classList.contains('hidden')) return;
     const shortcut = shortcutFor(event);
     if (!shortcut || reservedKeys.test(shortcut)) return;
-    const pad = presets[activePreset].pads.find((item) => item?.shortcut === shortcut);
-    if (!pad?.message || !outputSelect.value) return;
+    const index = presets[activePreset].pads.findIndex((pad) => pad.shortcut === shortcut);
+    if (index < 0) return;
     event.preventDefault();
-    if (!event.repeat) send(pad.message);
+    if (!event.repeat) triggerPad(index);
   }, true);
   panel.addEventListener('keydown', (event) => {
     if (event.key === ' ' && event.target.closest('button')) event.stopPropagation();
