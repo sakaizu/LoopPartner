@@ -3,7 +3,13 @@
   const COLUMNS = 4;
   const INITIAL_PADS = 8;
   const MAX_PADS = 20;
-  const DEFAULT_COLOR = '#444444';
+  const PALETTE = [
+    ['로즈', '#ef718c'], ['코랄', '#f48b78'], ['피치', '#f9ad77'], ['골드', '#edbd59'], ['레몬', '#e4d977'],
+    ['라임', '#b5d46b'], ['새싹', '#8fce82'], ['세이지', '#a4bd97'], ['민트', '#85d6b5'], ['아쿠아', '#6acabd'],
+    ['시안', '#78cddc'], ['스카이', '#80bdeb'], ['블루', '#819dea'], ['페리윙클', '#a0a8f0'], ['라벤더', '#b5a0ed'],
+    ['오키드', '#cc94de'], ['모브', '#ba8dad'], ['핑크', '#ee9cc2'], ['샌드', '#d6b89c'], ['슬레이트', '#9aa9b7'],
+  ];
+  const colors = PALETTE.map(([, color]) => color);
   const PREFS_KEY = 'looppartner:midi';
   const statusBytes = new Map([
     ['cc', 0xb0], ['program', 0xc0], ['noteOn', 0x90], ['noteOff', 0x80],
@@ -18,15 +24,37 @@
   const rowAdd = $('midiAddRow');
   const shortcutInput = $('midiShortcut');
   const editor = $('midiPreset');
-  const sendButton = $('midiSendPad');
+  const palette = $('midiColor');
+  const paste = $('midiPastePad');
   const preferenceStore = window.loopPartnerMidi;
-  let presets = [{ name: '프리셋 1', pads: Array(INITIAL_PADS).fill(null) }];
+  const emptyPad = (color) => ({ name: '', color, shortcut: '', message: null });
+  let presets = [{ name: '프리셋 1', pads: newPads(INITIAL_PADS) }];
   let activePreset = 0;
   let selectedPad = 0;
   let access;
   let outputId = '';
   let drag;
   let dropTarget;
+  let clipboard;
+
+  function newPads(count, existing = []) {
+    const used = new Set(existing.map((pad) => pad?.color));
+    const available = colors.filter((color) => !used.has(color));
+    return Array.from({ length: count }, () => {
+      const index = Math.floor(Math.random() * available.length);
+      return emptyPad(available.splice(index, 1)[0]);
+    });
+  }
+
+  function nearestColor(color) {
+    if (!/^#[0-9a-f]{6}$/i.test(color)) return null;
+    const distance = (candidate) => [1, 3, 5].reduce((sum, offset) => {
+      const channel = parseInt(color.slice(offset, offset + 2), 16);
+      const sample = parseInt(candidate.slice(offset, offset + 2), 16);
+      return sum + (channel - sample) ** 2;
+    }, 0);
+    return colors.reduce((closest, candidate) => distance(candidate) < distance(closest) ? candidate : closest);
+  }
 
   function readMessage(message) {
     if (!message || !statusBytes.has(message.type) ||
@@ -44,7 +72,7 @@
     if (!pad || typeof pad !== 'object') return null;
     return {
       name: typeof pad.name === 'string' ? pad.name.slice(0, 40) : '',
-      color: /^#[0-9a-f]{6}$/i.test(pad.color) ? pad.color : DEFAULT_COLOR,
+      color: nearestColor(pad.color),
       shortcut: typeof pad.shortcut === 'string' && /^(Shift\+)?[A-Z0-9]$/.test(pad.shortcut)
         && !reservedKeys.test(pad.shortcut) ? pad.shortcut : '',
       message: readMessage(legacy ? pad : pad.message),
@@ -52,14 +80,20 @@
   }
 
   function readPads(items, legacy = false) {
-    if (!Array.isArray(items)) return Array(INITIAL_PADS).fill(null);
+    if (!Array.isArray(items)) return newPads(INITIAL_PADS);
     const source = items.slice(0, MAX_PADS);
     if (legacy) {
       // Previous versions had 16 slots, including empty trailing slots.
       while (source.length && !source.at(-1)) source.pop();
     }
     const count = Math.max(legacy ? INITIAL_PADS : 0, Math.ceil(source.length / COLUMNS) * COLUMNS);
-    return Array.from({ length: count }, (_, index) => readPad(source[index], legacy));
+    const pads = Array.from({ length: count }, (_, index) => readPad(source[index], legacy));
+    const fresh = newPads(pads.filter((pad) => !pad?.color).length, pads);
+    return pads.map((pad) => {
+      if (pad?.color) return pad;
+      const replacement = fresh.shift();
+      return pad ? { ...pad, color: replacement.color } : replacement;
+    });
   }
 
   try {
@@ -75,7 +109,7 @@
     } else if (Array.isArray(saved.pads)) {
       presets[0].pads = readPads(saved.pads, true);
     }
-    if (preferenceStore && !appPreferences && (Array.isArray(saved.presets) || Array.isArray(saved.pads))) savePreferences();
+    if ((preferenceStore && !appPreferences) || JSON.stringify(saved.presets) !== JSON.stringify(presets)) savePreferences();
   } catch { /* Use defaults when preferences are unavailable. */ }
 
   function savePreferences() {
@@ -114,7 +148,6 @@
     outputSelect.value = outputs.some((port) => port.id === outputId) ? outputId : '';
     outputSelect.disabled = !outputs.length;
     showOutputStatus();
-    updateSendButton();
   }
 
   function renderTabs() {
@@ -197,10 +230,8 @@
   }
 
   function createPad(pad, index) {
-    const letter = padLetter(index);
     const card = document.createElement('div');
     card.className = 'midi-pad';
-    if (pad) card.style.setProperty('--pad-color', pad.color);
     card.innerHTML = `
       <button type="button" class="midi-pad-select" aria-controls="midiPreset" draggable="true">
         <span class="midi-pad-letter"></span>
@@ -208,16 +239,23 @@
         <span class="midi-pad-shortcut"></span>
       </button>`;
     const select = card.firstElementChild;
+    paintPad(card, pad, index);
+    select.setAttribute('aria-pressed', String(index === selectedPad));
+    select.onclick = () => selectPad(index);
+    attachDrag(select, card, 'pad', index, swapPads);
+    return card;
+  }
+
+  function paintPad(card, pad, index) {
+    const select = card.firstElementChild;
+    const letter = padLetter(index);
+    card.style.setProperty('--pad-color', pad.color);
     const label = pad?.name ? `패드 ${letter} · ${pad.name}` : `패드 ${letter}`;
     select.children[0].textContent = letter;
     select.children[1].textContent = pad?.name || '';
     select.children[2].textContent = pad?.shortcut || '';
     select.title = label;
     select.setAttribute('aria-label', label);
-    select.setAttribute('aria-pressed', String(index === selectedPad));
-    select.onclick = () => selectPad(index);
-    attachDrag(select, card, 'pad', index, swapPads);
-    return card;
   }
 
   function clearDrag() {
@@ -293,7 +331,7 @@
     const { pads } = presets[activePreset];
     const start = index * COLUMNS;
     const end = start + COLUMNS;
-    if (pads.slice(start, end).some(Boolean) &&
+    if (pads.slice(start, end).some((pad) => pad.name || pad.shortcut || pad.message) &&
         !confirm(`${padLetter(start)}–${padLetter(end - 1)} 행과 그 안의 패드를 삭제할까요?`)) return;
     pads.splice(start, COLUMNS);
     const removedSelection = selectedPad >= start && selectedPad < end;
@@ -317,8 +355,18 @@
     editPad();
   }
 
-  function updateSendButton() {
-    sendButton.disabled = !outputSelect.value || !presets[activePreset].pads[selectedPad]?.message;
+  function updatePad(changes) {
+    const pad = presets[activePreset].pads[selectedPad];
+    if (!pad) return;
+    Object.assign(pad, changes);
+    savePreferences();
+    paintPad(grid.querySelectorAll('.midi-pad')[selectedPad], pad, selectedPad);
+  }
+
+  function syncPalette(color) {
+    for (const swatch of palette.children) {
+      swatch.setAttribute('aria-pressed', String(swatch.dataset.color === color));
+    }
   }
 
   function editPad() {
@@ -327,14 +375,14 @@
     editor.hidden = !pads.length;
     $('midiPadHeading').textContent = `패드 ${padLetter(selectedPad)} 설정`;
     $('midiName').value = pad?.name || '';
-    $('midiColor').value = pad?.color || DEFAULT_COLOR;
+    syncPalette(pad?.color);
     shortcutInput.value = pad?.shortcut || '';
     $('midiType').value = pad?.message?.type || '';
     $('midiChannel').value = pad?.message?.channel ?? 1;
     $('midiNumber').value = pad?.message?.number ?? 0;
     $('midiValue').value = pad?.message?.value ?? 127;
     updateMessageFields();
-    updateSendButton();
+    paste.disabled = !clipboard;
   }
 
   function updateMessageFields() {
@@ -357,6 +405,7 @@
     event.preventDefault();
     if (event.key === 'Backspace' || event.key === 'Delete') {
       shortcutInput.value = '';
+      updatePad({ shortcut: '' });
       return;
     }
     const shortcut = shortcutFor(event);
@@ -365,7 +414,12 @@
       toast('플레이어 단축키입니다. Shift와 함께 누르거나 다른 키를 선택하세요.');
       return;
     }
+    if (shortcutInUse(shortcut)) {
+      toast('이 프리셋의 다른 패드에서 사용 중인 단축키입니다.');
+      return;
+    }
     shortcutInput.value = shortcut;
+    updatePad({ shortcut });
   };
 
   document.addEventListener('keydown', (event) => {
@@ -379,19 +433,22 @@
     event.preventDefault();
     if (!event.repeat) send(pad.message);
   }, true);
+  panel.addEventListener('keydown', (event) => {
+    if (event.key === ' ' && event.target.closest('button')) event.stopPropagation();
+  });
 
   presetAdd.onclick = () => {
     const names = new Set(presets.map((preset) => preset.name));
     let number = presets.length + 1;
     while (names.has(`프리셋 ${number}`)) number++;
-    presets.push({ name: `프리셋 ${number}`, pads: Array(INITIAL_PADS).fill(null) });
+    presets.push({ name: `프리셋 ${number}`, pads: newPads(INITIAL_PADS) });
     selectPreset(presets.length - 1);
   };
   rowAdd.onclick = () => {
     const { pads } = presets[activePreset];
     if (pads.length >= MAX_PADS) return;
     selectedPad = pads.length;
-    pads.push(...Array(COLUMNS).fill(null));
+    pads.push(...newPads(COLUMNS, pads));
     savePreferences();
     renderPads();
     editPad();
@@ -418,19 +475,13 @@
     outputId = outputSelect.value;
     savePreferences();
     showOutputStatus();
-    updateSendButton();
   };
-  $('midiType').onchange = updateMessageFields;
-  editor.onsubmit = (event) => {
-    event.preventDefault();
-    const { pads } = presets[activePreset];
-    if (!pads.length) return;
-    const shortcut = shortcutInput.value;
-    if (shortcut && pads.some((pad, index) => index !== selectedPad && pad?.shortcut === shortcut)) {
-      toast('이 프리셋의 다른 패드에서 사용 중인 단축키입니다.');
-      shortcutInput.focus();
-      return;
-    }
+
+  function shortcutInUse(shortcut) {
+    return shortcut && presets[activePreset].pads.some((pad, index) => index !== selectedPad && pad.shortcut === shortcut);
+  }
+
+  function saveMessage() {
     const type = $('midiType').value;
     const message = readMessage({
       type,
@@ -439,17 +490,55 @@
       value: $('midiValue').valueAsNumber,
     });
     if (type && !message) return;
-    pads[selectedPad] = { name: $('midiName').value.trim(), color: $('midiColor').value, shortcut, message };
-    savePreferences();
-    renderPads();
-    updateSendButton();
+    updatePad({ message });
+  }
+
+  $('midiName').oninput = (event) => updatePad({ name: event.target.value.trim() });
+  $('midiType').onchange = () => {
+    const message = presets[activePreset].pads[selectedPad].message;
+    // A partially edited number should not block changing the message type.
+    for (const [id, key, fallback] of [['midiChannel', 'channel', 1], ['midiNumber', 'number', 0], ['midiValue', 'value', 127]]) {
+      if (!$(id).value || !$(id).validity.valid) $(id).value = message?.[key] ?? fallback;
+    }
+    updateMessageFields();
+    saveMessage();
   };
-  sendButton.onclick = () => send(presets[activePreset].pads[selectedPad]?.message);
-  $('midiClearPad').onclick = () => {
-    presets[activePreset].pads[selectedPad] = null;
-    savePreferences();
+  for (const id of ['midiChannel', 'midiNumber', 'midiValue']) {
+    $(id).oninput = saveMessage;
+    $(id).onblur = () => {
+      if ($(id).value && $(id).validity.valid) return;
+      const message = presets[activePreset].pads[selectedPad]?.message;
+      const [key, fallback] = { midiChannel: ['channel', 1], midiNumber: ['number', 0], midiValue: ['value', 127] }[id];
+      $(id).value = message?.[key] ?? fallback;
+    };
+  }
+  for (const [name, color] of PALETTE) {
+    const swatch = document.createElement('button');
+    swatch.type = 'button';
+    swatch.dataset.color = color;
+    swatch.style.setProperty('--swatch', color);
+    swatch.title = name;
+    swatch.setAttribute('aria-label', name);
+    swatch.onclick = () => {
+      updatePad({ color });
+      syncPalette(color);
+    };
+    palette.append(swatch);
+  }
+  $('midiCopyPad').onclick = () => {
+    clipboard = structuredClone(presets[activePreset].pads[selectedPad]);
+    paste.disabled = false;
+    toast('패드 설정을 복사했습니다.');
+  };
+  paste.onclick = () => {
+    if (!clipboard) return;
+    const copied = structuredClone(clipboard);
+    if (shortcutInUse(copied.shortcut)) {
+      copied.shortcut = presets[activePreset].pads[selectedPad].shortcut;
+      toast('복사한 단축키가 이미 사용 중이어서 기존 단축키를 유지했습니다.');
+    }
+    updatePad(copied);
     editPad();
-    renderPads();
   };
 
   renderTabs();
