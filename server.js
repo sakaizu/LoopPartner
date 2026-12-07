@@ -19,6 +19,7 @@ const path = require('path');
 const { execFile, execFileSync } = require('child_process');
 const { randomUUID } = require('crypto');
 const { promisify } = require('util');
+const { version: appVersion, feedbackEndpoint } = require('./package.json');
 const run = promisify(execFile);
 
 const ROOT = __dirname;                            // index.html 이 있는 폴더
@@ -204,6 +205,47 @@ function isLocalRequest(req) {
 
 function isJsonRequest(req) {
   return req.headers['content-type']?.split(';')[0].trim() === 'application/json';
+}
+
+async function submitFeedback(req, res) {
+  if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' });
+  if (!isLocalRequest(req)) return json(res, 403, { error: '앱에서 직접 제출해 주세요.' });
+  if (!isJsonRequest(req)) return json(res, 415, { error: 'JSON 요청이 필요합니다.' });
+
+  let input;
+  try {
+    input = JSON.parse(await readBody(req, 32 * 1024));
+  } catch {
+    return json(res, 400, { error: '입력 내용을 확인해 주세요.' });
+  }
+  const type = input?.type;
+  const message = typeof input?.message === 'string' ? input.message.trim() : '';
+  const email = typeof input?.email === 'string' ? input.email.trim() : '';
+  if (!['bug', 'suggestion', 'other'].includes(type) || !message || message.length > 3000 ||
+      email.length > 254 || (email && !/^[^\s@]+@[^\s@]+$/.test(email))) {
+    return json(res, 400, { error: '유형, 내용, 이메일을 확인해 주세요.' });
+  }
+
+  let endpoint;
+  try {
+    endpoint = new URL(process.env.LOOPPARTNER_FEEDBACK_URL || feedbackEndpoint);
+  } catch { /* The release has no valid endpoint configured. */ }
+  if (endpoint?.protocol !== 'https:' || endpoint.username || endpoint.password) {
+    return json(res, 503, { error: '피드백 접수처가 아직 설정되지 않았습니다.' });
+  }
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ type, message, ...(email ? { email } : {}), appVersion }),
+      signal: AbortSignal.timeout(8000),
+    });
+    await response.body?.cancel();
+    if (response.ok) return json(res, 200, { ok: true });
+  } catch { /* Leave the draft in the dialog for retry. */ }
+  return json(res, 502, { error: '피드백을 접수하지 못했습니다. 잠시 후 다시 시도해 주세요.' });
 }
 
 let libraryRequests = 0;
@@ -614,7 +656,9 @@ async function api(req, res, pathname, query) {
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   try {
-    if (u.pathname === '/api/library/open') {
+    if (u.pathname === '/api/feedback') {
+      await submitFeedback(req, res);
+    } else if (u.pathname === '/api/library/open') {
       await openLibraryInFinder(req, res);
     } else if (u.pathname === '/api/library') {
       await selectLibrary(req, res);

@@ -41,6 +41,7 @@
     </label>
 
     <button class="srv" id="srvStatus" title="저장 위치">● 확인 중…</button>
+    <button class="btn" id="btnFeedback" type="button" aria-haspopup="dialog">피드백</button>
   </header>
 
   <!-- ───────────────── 입력 · 모니터 · 튜너 ───────────────── -->
@@ -270,6 +271,30 @@
       <div class="spacer"></div>
       <button class="btn" id="youtubeClose" type="button">닫기</button>
       <button class="btn" id="youtubeSubmit" type="submit">다운로드</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="sheet edit-dialog" id="feedbackDialog" aria-labelledby="feedbackTitle">
+  <form id="feedbackForm">
+    <header><strong id="feedbackTitle">피드백 보내기</strong></header>
+    <div class="youtube-fields feedback-fields">
+      <label for="feedbackType">유형</label>
+      <select id="feedbackType" name="type" autofocus>
+        <option value="bug">버그</option>
+        <option value="suggestion">기능 제안</option>
+        <option value="other">기타</option>
+      </select>
+      <label for="feedbackMessage">내용</label>
+      <textarea id="feedbackMessage" name="message" rows="5" maxlength="3000" required></textarea>
+      <label for="feedbackEmail">회신 이메일 (선택)</label>
+      <input id="feedbackEmail" name="email" type="email" maxlength="254" autocomplete="email">
+      <div id="feedbackStatus" role="status"></div>
+    </div>
+    <footer>
+      <div class="spacer"></div>
+      <button class="btn" id="feedbackClose" type="button">닫기</button>
+      <button class="btn" type="submit">제출</button>
     </footer>
   </form>
 </dialog>

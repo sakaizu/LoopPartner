@@ -1861,11 +1861,60 @@ async function importLoopFile(file) {
   }
 }
 
+const feedbackDialog = $('feedbackDialog');
+const feedbackForm = $('feedbackForm');
+const feedbackStatus = $('feedbackStatus');
+const feedbackSubmit = feedbackForm.querySelector('button[type="submit"]');
+const feedbackClose = $('feedbackClose');
+
+$('btnFeedback').onclick = () => {
+  feedbackStatus.textContent = '';
+  feedbackDialog.showModal();
+};
+feedbackClose.onclick = () => feedbackDialog.close();
+feedbackDialog.addEventListener('cancel', (event) => {
+  if (feedbackClose.disabled) event.preventDefault();
+});
+feedbackForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (feedbackSubmit.disabled) return;
+  const data = Object.fromEntries(new FormData(feedbackForm));
+  data.message = data.message.trim();
+  if (!data.message) {
+    feedbackStatus.textContent = '내용을 입력해 주세요.';
+    $('feedbackMessage').focus();
+    return;
+  }
+
+  feedbackSubmit.disabled = feedbackClose.disabled = true;
+  feedbackStatus.textContent = '제출 중…';
+  try {
+    const response = await fetch('/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) {
+      feedbackStatus.textContent = result.error || '제출하지 못했습니다. 다시 시도해 주세요.';
+      return;
+    }
+    feedbackForm.reset();
+    feedbackDialog.close();
+    toast('피드백을 제출했습니다.');
+  } catch {
+    feedbackStatus.textContent = '연결에 실패했습니다. 다시 시도해 주세요.';
+  } finally {
+    feedbackSubmit.disabled = feedbackClose.disabled = false;
+  }
+});
+
 /* ============================================================
    키보드 단축키
    ============================================================ */
 document.addEventListener('keydown', (e) => {
-  if (e.defaultPrevented || e.isComposing || importDialog.open || youtubeDialog.open || libraryEdit.open || markerDialog.open) return;
+  if (e.defaultPrevented || e.isComposing || importDialog.open || youtubeDialog.open || libraryEdit.open ||
+      markerDialog.open || feedbackDialog.open) return;
   const k = e.key;
   const libOpen = !$('libModal').classList.contains('hidden');
   const playbackControl = k === ' ' && !libOpen && !e.metaKey && !e.ctrlKey && !e.altKey &&
