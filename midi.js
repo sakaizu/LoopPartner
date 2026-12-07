@@ -14,7 +14,7 @@
   const statusBytes = new Map([
     ['cc', 0xb0], ['program', 0xc0], ['noteOn', 0x90], ['noteOff', 0x80],
   ]);
-  const reservedKeys = /^[0-9FILOR]$/;
+  const reservedKeys = /^[0-9FILO]$/;
   const isInt = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
   const padLetter = (index) => String.fromCharCode(65 + index);
   const grid = $('midiPads');

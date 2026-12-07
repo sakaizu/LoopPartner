@@ -27,8 +27,11 @@ function updateRecordingUI() {
   const ready = !!state.duration && !practiceName.disabled && !recordingLoadFailed;
   recordButton.disabled = !ready || phase === 'finishing';
   recordButton.classList.toggle('active', !!phase);
-  $('btnRecPanel').classList.toggle('rec-button', !!phase);
-  recordButton.textContent = phase && phase !== 'finishing' ? '■ 녹음 정지' : '● 녹음';
+  recordingLane.classList.toggle('is-recording', phase === 'recording');
+  const label = phase === 'finishing' ? '녹음 처리 중' : phase ? '녹음 정지' : '녹음 시작';
+  recordButton.textContent = phase ? '■' : '●';
+  recordButton.setAttribute('aria-label', label);
+  recordButton.title = phase ? label : label + ' (F5)';
   recordingStatus.textContent = ({
     preparing: '녹음 준비 중…', recording: '녹음 중', finishing: '녹음 처리 중…',
   })[phase] || (recordingLoadFailed ? '녹음 트랙 불러오기 실패' :
@@ -37,7 +40,7 @@ function updateRecordingUI() {
 
 function drawRecordingWave() {
   updateRecordingUI();
-  if (recordingLane.hidden) return;
+  if (recordingWave.hidden) return;
   const w = recordingWave.clientWidth;
   const h = recordingWave.clientHeight;
   if (!w || !h) return;
@@ -58,6 +61,8 @@ function drawRecordingWave() {
   }
   ctx.fillStyle = '#414141';
   ctx.fillRect(0, h / 2, w, 1);
+  ctx.fillRect(0, h / 4, w, 1);
+  ctx.fillRect(0, h * 3 / 4, w, 1);
   for (const clip of recordingClips) drawRecordingClip(ctx, clip, w, h, '#eba3a3');
   for (const clip of recordingTake?.preview || []) {
     const left = timeToX(clip.start);
@@ -65,6 +70,11 @@ function drawRecordingWave() {
     ctx.fillRect(left, 0, timeToX(clip.end) - left, h);
     drawRecordingClip(ctx, clip, w, h, '#ffd0d0');
   }
+  ctx.fillStyle = '#bcbcbc';
+  ctx.font = '10px system-ui';
+  ctx.textBaseline = 'top';
+  ctx.fillText('L', 6, 4);
+  ctx.fillText('R', 6, h / 2 + 4);
   moveRecordingHead();
 }
 
@@ -74,6 +84,7 @@ function drawRecordingClip(ctx, clip, width, height, color) {
   const origin = timeToX(clip.origin);
   const pixels = timeToX(clip.origin + clip.duration) - origin;
   const buckets = clip.peaks.length / 2;
+  const channelHeight = height / 2;
   ctx.fillStyle = color;
   for (let x = Math.max(0, Math.floor(left)); x < Math.min(width, right); x++) {
     const first = clamp(Math.floor((Math.max(left, x) - origin) / pixels * buckets), 0, buckets - 1);
@@ -84,12 +95,16 @@ function drawRecordingClip(ctx, clip, width, height, color) {
       low = Math.min(low, clip.peaks[2 * i]);
       high = Math.max(high, clip.peaks[2 * i + 1]);
     }
-    ctx.fillRect(x, (1 - high * 0.9) * height / 2, 1, Math.max(1, (high - low) * height * 0.45));
+    const top = (1 - high * 0.9) * channelHeight / 2;
+    const amplitude = Math.max(1, (high - low) * channelHeight * 0.45);
+    // The selected mono input plays centered, so both output channels share these peaks.
+    ctx.fillRect(x, top, 1, amplitude);
+    ctx.fillRect(x, top + channelHeight, 1, amplitude);
   }
 }
 
 function moveRecordingHead() {
-  if (recordingLane.hidden) return;
+  if (recordingWave.hidden) return;
   recordingHead.hidden = !state.duration;
   recordingHead.style.transform = `translateX(${timeToX(audio.currentTime)}px)`;
 }
@@ -164,12 +179,12 @@ async function loadRecordingTrack(project, source) {
     const clips = decodeRecordingTrack(await response.arrayBuffer());
     if (state.objectUrl !== source) return false;
     recordingClips = savedRecordingClips = clips;
-    setRecordingLaneVisible(true);
+    setRecordingWaveVisible(true);
     return true;
   } catch (err) {
     if (state.objectUrl === source) {
       recordingLoadFailed = true;
-      setRecordingLaneVisible(true);
+      setRecordingWaveVisible(true);
       toast('녹음 트랙 불러오기 실패 · ' + err.message, 5000);
     }
     return false;
@@ -394,8 +409,8 @@ function updateRecordingTransport() {
   return !!take.loop;
 }
 
-function setRecordingLaneVisible(visible) {
-  recordingLane.hidden = !visible;
+function setRecordingWaveVisible(visible) {
+  recordingWave.hidden = !visible;
   $('btnRecPanel').setAttribute('aria-expanded', String(visible));
   $('btnRecPanel').classList.toggle('active', visible);
   drawRecordingWave();
@@ -413,7 +428,7 @@ function applyRecordingMix() {
   inpApplyMonitorGain();
 }
 
-$('btnRecPanel').onclick = () => setRecordingLaneVisible(recordingLane.hidden);
+$('btnRecPanel').onclick = () => setRecordingWaveVisible(recordingWave.hidden);
 recordButton.onclick = () => recordingTake ? stopRecording() : startRecording();
 recordingVolume.oninput = () => {
   const volume = recordingVolume.valueAsNumber;

@@ -2010,9 +2010,10 @@ document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.isComposing || importDialog.open || youtubeDialog.open || libraryEdit.open ||
       markerDialog.open || feedbackDialog.open) return;
   const k = e.key;
+  const recordShortcut = k === 'F5' && !e.shiftKey && !e.altKey;
   const libOpen = !$('libModal').classList.contains('hidden');
   const playbackControl = k === ' ' && e.target.matches?.('input[type="number"], #midiShortcut');
-  if (!playbackControl && isShortcutTextEntry(e.target)) return;
+  if (!recordShortcut && !playbackControl && isShortcutTextEntry(e.target)) return;
 
   // ⌘S 저장 · ⌘O 라이브러리
   if ((e.metaKey || e.ctrlKey) && (k === 's' || k === 'o')) {
@@ -2024,11 +2025,11 @@ document.addEventListener('keydown', (e) => {
 
   if (libOpen) { if (k === 'Escape') closeLibrary(); return; }
 
-  if (k === ' ' || k.toLowerCase() === 'r') {
+  if (k === ' ' || recordShortcut) {
     e.preventDefault();
     if (e.repeat) return;
-    if (k !== ' ') {
-      setRecordingLaneVisible(true);
+    if (recordShortcut) {
+      setRecordingWaveVisible(true);
       startRecording();
     } else if (recordingTake) {
       stopRecording();
