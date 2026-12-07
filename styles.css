@@ -519,10 +519,9 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
 .midi-pad-select[aria-pressed="true"] { border-color: white; box-shadow: inset 0 0 0 2px #292832; }
 .midi-pad-select:focus-visible { outline: 2px solid white; outline-offset: 1px; }
 .midi-pad-letter {
-  font: 800 clamp(23px, 10cqi, 42px)/.9 "Avenir Next", "Helvetica Neue", sans-serif;
+  font: 600 clamp(23px, 10cqi, 42px)/.9 "Avenir Next", "Helvetica Neue", sans-serif;
   letter-spacing: -.04em;
   color: color-mix(in srgb, #fffc 69%, var(--pad-color));
-  text-shadow: 0 1px 2px color-mix(in srgb, var(--pad-color) 40%, #25253255);
 }
 .midi-pad-name {
   display: -webkit-box;

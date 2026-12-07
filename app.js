@@ -1952,12 +1952,18 @@ async function importLoopFile(file) {
 /* ============================================================
    키보드 단축키
    ============================================================ */
+function isShortcutTextEntry(target) {
+  return target.isContentEditable || target.matches?.(
+    'textarea, input:not([type="range"], [type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="file"])'
+  );
+}
+
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.isComposing || importDialog.open || youtubeDialog.open || libraryEdit.open || markerDialog.open) return;
   const k = e.key;
   const libOpen = !$('libModal').classList.contains('hidden');
   const playbackControl = k === ' ' && !libOpen && !e.metaKey && !e.ctrlKey && !e.altKey &&
-    e.target.matches('input[type="range"], input[type="number"], select');
+    (!isShortcutTextEntry(e.target) || e.target.matches('input[type="number"], #midiShortcut'));
   const recordingVolumeShortcut = e.target.id === 'recordingVolume' && k.toLowerCase() === 'r';
   if (!playbackControl && !recordingVolumeShortcut &&
       e.target.closest('input, select, textarea, [contenteditable]')) return;

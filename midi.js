@@ -438,7 +438,7 @@
   }
 
   shortcutInput.onkeydown = (event) => {
-    if (event.key === 'Tab' || event.isComposing) return;
+    if (event.key === 'Tab' || event.key === ' ' || event.isComposing) return;
     event.preventDefault();
     if (event.key === 'Backspace' || event.key === 'Delete') {
       shortcutInput.value = '';
@@ -460,20 +460,17 @@
   };
 
   document.addEventListener('keydown', (event) => {
-    if (panel.hidden || event.defaultPrevented || event.isComposing ||
-        event.target.closest?.('input, select, textarea, [contenteditable]') ||
+    if (event.defaultPrevented || event.isComposing ||
         document.querySelector('dialog[open]') || !$('libModal').classList.contains('hidden')) return;
     const shortcut = shortcutFor(event);
     if (!shortcut || reservedKeys.test(shortcut)) return;
+    const numberField = event.target.matches?.('input[type="number"]');
+    if (isShortcutTextEntry(event.target) && (!numberField || /^[0-9eE+.,-]$/.test(event.key))) return;
     const index = presets[activePreset].pads.findIndex((pad) => pad.shortcut === shortcut);
     if (index < 0) return;
     event.preventDefault();
     if (!event.repeat) triggerPad(index);
   }, true);
-  panel.addEventListener('keydown', (event) => {
-    if (event.key === ' ' && event.target.closest('button')) event.stopPropagation();
-  });
-
   presetAdd.onclick = () => {
     const names = new Set(presets.map((preset) => preset.name));
     let number = presets.length + 1;
