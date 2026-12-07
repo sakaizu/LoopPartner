@@ -6,15 +6,11 @@
    ============================================================ */
 
 const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
-const GUITAR_STRINGS = [   // 표준 튜닝 6→1번줄 (MIDI 번호)
-  { name: 'E', midi: 40 }, { name: 'A', midi: 45 }, { name: 'D', midi: 50 },
-  { name: 'G', midi: 55 }, { name: 'B', midi: 59 }, { name: 'E', midi: 64 },
-];
 
 const inp = {
   ctx: null, stream: null, src: null, split: null, chan: null, monGain: null, analyser: null,
   buf: null, raf: 0,
-  monitor: false, tuner: false,
+  monitor: false, tuner: false, tunerMute: false,
   deviceId: '', channel: '0', channels: 1, volume: 100, ref: 440,
   hist: [],          // 최근 검출 주파수 (중앙값으로 흔들림 억제)
   lastHit: 0,        // 마지막으로 음을 잡은 시각(ms)
@@ -134,11 +130,12 @@ function inpRoute() {
 
 function inpApplyMonitorGain() {
   if (!inp.monGain) return;
-  const g = inp.monitor ? inp.volume / 100 : 0;
+  const g = inp.monitor && !inp.tunerMute && !window.isRecordingSolo?.() ? inp.volume / 100 : 0;
   inp.monGain.gain.setTargetAtTime(g, inp.ctx.currentTime, 0.015);
 }
 
 function inpTeardown() {
+  window.stopRecording?.();
   cancelAnimationFrame(inp.raf);
   inp.raf = 0;
   if (inp.stream) inp.stream.getTracks().forEach((t) => t.stop());
@@ -237,6 +234,10 @@ function inpRunUI() {
   $('btnMonitor').textContent = inp.monitor ? '■ 모니터 끄기' : '🎧 모니터';
   $('btnTuner').classList.toggle('active', inp.tuner);
   $('btnTuner').textContent = inp.tuner ? '■ 튜너 끄기' : '🎵 튜너';
+  $('btnTunerMute').classList.toggle('active', inp.tunerMute);
+  $('btnTunerMute').setAttribute('aria-pressed', String(inp.tunerMute));
+  $('btnTunerMute').textContent = inp.tunerMute ? '입력 음소거됨' : '튜너 음소거';
+  $('btnTunerMute').title = inp.tunerMute ? '튜너 입력 모니터 음소거 해제 (분석은 계속됩니다)' : '튜닝 중 입력 모니터 음소거 (분석은 계속됩니다)';
   $('tunerPanel').hidden = !inp.tuner;
 }
 
@@ -270,9 +271,19 @@ function inpTunerIdle() {
   $('tunerOct').textContent = '';
   $('tunerCents').textContent = '';
   $('tunerHz').textContent = '';
-  $('tunerNeedle').style.left = '50%';
+  const leds = $('tunerNeedle');
+  if (!leds.children.length) {
+    for (let k = -50; k <= 50; k++) {
+      const led = document.createElement('i');
+      if (k === 0) led.classList.add('center');
+      else if (k % 10 === 0) led.classList.add('t10');
+      else if (k % 5 === 0) led.classList.add('t5');
+      led.dataset.step = String(k);
+      leds.appendChild(led);
+    }
+  }
+  for (const led of leds.children) led.classList.remove('on', 'red', 'ok');
   $('tunerPanel').classList.remove('intune', 'hit');
-  document.querySelectorAll('.gstr').forEach((s) => s.classList.remove('near'));
 }
 
 function inpTunerShow(freq) {
@@ -282,10 +293,17 @@ function inpTunerShow(freq) {
   $('tunerOct').textContent = n.octave;
   $('tunerCents').textContent = `${n.cents >= 0 ? '+' : ''}${Math.round(n.cents)}¢`;
   $('tunerHz').textContent = `${freq.toFixed(1)} Hz`;
-  $('tunerNeedle').style.left = `${50 + clamp(n.cents, -50, 50)}%`;
+  const leds = $('tunerNeedle');
+  if (!leds.children.length) inpTunerIdle();
+  const lit = Math.round(Math.abs(n.cents));
+  for (const led of leds.children) {
+    const step = Number(led.dataset.step);
+    led.classList.toggle('ok', inTune && Math.abs(step) <= 2);
+    led.classList.toggle('on', !inTune && step !== 0 && Math.sign(step) === Math.sign(n.cents) && Math.abs(step) <= lit && Math.abs(step) <= 25);
+    led.classList.toggle('red', !inTune && step !== 0 && Math.sign(step) === Math.sign(n.cents) && Math.abs(step) <= lit && Math.abs(step) > 25);
+  }
   $('tunerPanel').classList.add('hit');
   $('tunerPanel').classList.toggle('intune', inTune);
-  document.querySelectorAll('.gstr').forEach((s) => s.classList.toggle('near', +s.dataset.midi === n.midi));
 }
 
 function inpTunerTick(now) {
@@ -328,19 +346,13 @@ function inpLoop(now) {
 }
 
 /* ── UI 연결 ── */
-function inpBuildStrings() {
-  const box = $('tunerStrings');
-  GUITAR_STRINGS.forEach((s, i) => {
-    const el = document.createElement('span');
-    el.className = 'gstr';
-    el.dataset.midi = s.midi;
-    el.textContent = `${6 - i}${s.name}`;
-    box.appendChild(el);
-  });
-}
-
 $('btnMonitor').onclick = () => inpSetMonitor(!inp.monitor);
 $('btnTuner').onclick   = () => inpSetTuner(!inp.tuner);
+$('btnTunerMute').onclick = () => {
+  inp.tunerMute = !inp.tunerMute;
+  inpRunUI();
+  inpApplyMonitorGain();
+};
 
 $('inDevice').onchange = async (e) => {
   inp.deviceId = e.target.value;
@@ -348,7 +360,12 @@ $('inDevice').onchange = async (e) => {
   if (inp.stream) { inpTeardown(); await inpOpen(); }   // 열려 있으면 새 장치로 다시 연결
 };
 
-$('inChannel').onchange = (e) => { inp.channel = e.target.value; inpSavePrefs(); inpRoute(); };
+$('inChannel').onchange = (e) => {
+  stopRecording();
+  inp.channel = e.target.value;
+  inpSavePrefs();
+  inpRoute();
+};
 
 $('inVol').oninput = (e) => {
   inp.volume = parseInt(e.target.value);
@@ -382,7 +399,6 @@ inpLoadPrefs();
 $('inVol').value = inp.volume;
 $('inVolVal').textContent = `${inp.volume}%`;
 $('tunerRef').value = inp.ref;
-inpBuildStrings();
 inpRenderChannels(2);
 inpListDevices().catch(() => {});
 inpRunUI();

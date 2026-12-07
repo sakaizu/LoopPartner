@@ -1,0 +1,453 @@
+/* One editable mono recording track on the loaded audio's timeline. */
+const recordingLane = $('recordingLane');
+const recordingWave = $('recordingWave');
+const recordingCanvas = $('recordingCanvas');
+const recordingHead = $('recordingHead');
+const recordButton = $('btnRecord');
+const recordingStatus = $('recordingStatus');
+const recordingVolume = $('recordingVolume');
+const recordingModules = new WeakMap();
+let recordingClips = [];
+let savedRecordingClips = recordingClips;
+let recordingUploads = Promise.resolve();
+let recordingPlaybackContext = null;
+let recordingOutput = null;
+let recordingLoadFailed = false;
+let recordingTake = null;
+let recordingMix = null;
+let recordingSources = [];
+let recordingPlaybackRequest = 0;
+
+function activeRecordingLoop() {
+  return state.loopEnabled ? state.loops[state.active] || null : null;
+}
+
+function updateRecordingUI() {
+  const phase = recordingTake?.phase;
+  const ready = !!state.duration && !practiceName.disabled && !recordingLoadFailed;
+  recordButton.disabled = !ready || phase === 'finishing';
+  recordButton.classList.toggle('active', !!phase);
+  $('btnRecPanel').classList.toggle('rec-button', !!phase);
+  recordButton.textContent = phase && phase !== 'finishing' ? '■ 녹음 정지' : '● 녹음';
+  recordingStatus.textContent = ({
+    preparing: '녹음 준비 중…', recording: '녹음 중', finishing: '녹음 처리 중…',
+  })[phase] || (recordingLoadFailed ? '녹음 트랙 불러오기 실패' :
+    ready ? (recordingClips.length ? '녹음 트랙' : '녹음 대기') : '음원을 먼저 열어 주세요');
+}
+
+function drawRecordingWave() {
+  updateRecordingUI();
+  if (recordingLane.hidden) return;
+  const w = recordingWave.clientWidth;
+  const h = recordingWave.clientHeight;
+  if (!w || !h) return;
+  const dpr = window.devicePixelRatio || 1;
+  const width = Math.round(w * dpr);
+  const height = Math.round(h * dpr);
+  if (recordingCanvas.width !== width || recordingCanvas.height !== height) {
+    recordingCanvas.width = width;
+    recordingCanvas.height = height;
+  }
+  const ctx = recordingCanvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const loop = activeRecordingLoop();
+  if (loop) {
+    ctx.fillStyle = hexA(COLORS[state.active], 0.15);
+    ctx.fillRect(timeToX(loop.start), 0, timeToX(loop.end) - timeToX(loop.start), h);
+  }
+  ctx.fillStyle = '#414141';
+  ctx.fillRect(0, h / 2, w, 1);
+  for (const clip of recordingClips) drawRecordingClip(ctx, clip, w, h, '#eba3a3');
+  for (const clip of recordingTake?.preview || []) {
+    const left = timeToX(clip.start);
+    ctx.fillStyle = '#542626';
+    ctx.fillRect(left, 0, timeToX(clip.end) - left, h);
+    drawRecordingClip(ctx, clip, w, h, '#ffd0d0');
+  }
+  moveRecordingHead();
+}
+
+function drawRecordingClip(ctx, clip, width, height, color) {
+  const left = timeToX(clip.start);
+  const right = timeToX(clip.end);
+  const origin = timeToX(clip.origin);
+  const pixels = timeToX(clip.origin + clip.duration) - origin;
+  const buckets = clip.peaks.length / 2;
+  ctx.fillStyle = color;
+  for (let x = Math.max(0, Math.floor(left)); x < Math.min(width, right); x++) {
+    const first = clamp(Math.floor((Math.max(left, x) - origin) / pixels * buckets), 0, buckets - 1);
+    const last = clamp(Math.ceil((Math.min(right, x + 1) - origin) / pixels * buckets), first + 1, buckets);
+    let low = 1;
+    let high = -1;
+    for (let i = first; i < last; i++) {
+      low = Math.min(low, clip.peaks[2 * i]);
+      high = Math.max(high, clip.peaks[2 * i + 1]);
+    }
+    ctx.fillRect(x, (1 - high * 0.9) * height / 2, 1, Math.max(1, (high - low) * height * 0.45));
+  }
+}
+
+function moveRecordingHead() {
+  if (recordingLane.hidden) return;
+  recordingHead.hidden = !state.duration;
+  recordingHead.style.transform = `translateX(${timeToX(audio.currentTime)}px)`;
+}
+
+function resetRecordingTrack() {
+  stopRecordingPlayback();
+  if (recordingTake) {
+    const take = recordingTake;
+    recordingTake = null;
+    disconnectRecording(take);
+  }
+  recordingClips = [];
+  savedRecordingClips = recordingClips;
+  recordingLoadFailed = false;
+  drawRecordingWave();
+}
+
+function recordingHasChanges() {
+  return recordingClips !== savedRecordingClips;
+}
+
+// Keep each audible region as mono float PCM at its capture rate, with no
+// silence padding between regions and no backing audio in the recording file.
+function encodeRecordingTrack(clips) {
+  const parts = [];
+  const regions = clips.map(({ start, end, origin, rate, buffer }) => {
+    const samples = buffer.getChannelData(0);
+    const sampleRate = buffer.sampleRate;
+    const samplesPerSecond = sampleRate / rate;
+    const first = clamp(Math.floor((start - origin) * samplesPerSecond), 0, samples.length - 1);
+    const last = clamp(Math.ceil((end - origin) * samplesPerSecond), first + 1, samples.length);
+    parts.push(samples.subarray(first, last));
+    return { start, end, origin: origin + first / samplesPerSecond, rate, sampleRate, frames: last - first };
+  });
+  const header = new TextEncoder().encode(JSON.stringify({ version: 1, regions }));
+  const size = new DataView(new ArrayBuffer(4));
+  size.setUint32(0, header.length, true);
+  return new Blob([size.buffer, header, ...parts], { type: 'application/octet-stream' });
+}
+
+function decodeRecordingTrack(bytes) {
+  const view = new DataView(bytes);
+  const headerSize = view.getUint32(0, true);
+  let offset = 4 + headerSize;
+  if (offset > bytes.byteLength) throw new Error('녹음 파일 형식이 올바르지 않습니다');
+  const { version, regions } = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, headerSize)));
+  if (version !== 1 || !Array.isArray(regions)) throw new Error('지원하지 않는 녹음 파일입니다');
+  let previousEnd = 0;
+  const clips = regions.map(({ start, end, origin, rate, sampleRate, frames }) => {
+    const duration = frames / sampleRate * rate;
+    const next = offset + frames * 4;
+    if (![start, end, origin, rate, sampleRate].every(Number.isFinite)
+      || start < previousEnd || start >= end || origin > start + 1e-9
+      || rate <= 0 || rate > 2 || !Number.isSafeInteger(frames) || frames <= 0
+      || end > origin + duration + 1e-9 || next > bytes.byteLength) {
+      throw new Error('녹음 구간이 올바르지 않습니다');
+    }
+    const buffer = new AudioBuffer({ length: frames, numberOfChannels: 1, sampleRate });
+    buffer.copyToChannel(new Float32Array(bytes.slice(offset, next)), 0);
+    offset = next;
+    previousEnd = end;
+    return { start, end, origin, duration, rate, buffer, peaks: computePeaks(buffer, Math.min(PEAK_BUCKETS, frames)) };
+  });
+  if (offset !== bytes.byteLength) throw new Error('녹음 파일 크기가 올바르지 않습니다');
+  return clips;
+}
+
+async function loadRecordingTrack(project, source) {
+  if (!project?.hasRecording) return true;
+  try {
+    const response = await apiCall('/' + encodeURIComponent(project.id) + '/recording');
+    const clips = decodeRecordingTrack(await response.arrayBuffer());
+    if (state.objectUrl !== source) return false;
+    recordingClips = savedRecordingClips = clips;
+    setRecordingLaneVisible(true);
+    return true;
+  } catch (err) {
+    if (state.objectUrl === source) {
+      recordingLoadFailed = true;
+      setRecordingLaneVisible(true);
+      toast('녹음 트랙 불러오기 실패 · ' + err.message, 5000);
+    }
+    return false;
+  }
+}
+
+function saveRecordingTrack(id) {
+  const source = state.objectUrl;
+  const dir = state.libDir;
+  const upload = recordingUploads.then(async () => {
+    if (state.objectUrl !== source || state.projectId !== id || state.libDir !== dir || !recordingHasChanges()) return;
+    const clips = recordingClips;
+    await apiCall('/' + encodeURIComponent(id) + '/recording', { method: 'PUT', body: encodeRecordingTrack(clips) });
+    if (state.objectUrl === source && state.projectId === id && state.libDir === dir) savedRecordingClips = clips;
+  });
+  recordingUploads = upload.catch(() => {});
+  return upload;
+}
+
+function disconnectRecording(take) {
+  take.controller.abort();
+  if (!take.node) return;
+  take.node.port.close();
+  take.node.disconnect();
+  try { take.input.disconnect(take.node); } catch { /* Input may already be disconnected. */ }
+}
+
+async function startRecording() {
+  if (recordingTake || recordButton.disabled) return;
+  const take = {
+    phase: 'preparing', chunks: [], preview: [], frames: 0, controller: new AbortController(),
+  };
+  recordingTake = take;
+  stopRecordingPlayback();
+  updateRecordingUI();
+  try {
+    if (!await inpOpen()) throw new Error('오디오 입력을 열 수 없습니다');
+    if (recordingTake !== take) return;
+    const ctx = inp.ctx;
+    if (!ctx.audioWorklet) throw new Error('이 환경에서는 오디오 녹음을 지원하지 않습니다');
+    if (!recordingModules.has(ctx)) {
+      recordingModules.set(ctx, ctx.audioWorklet.addModule('./recording-processor.js').catch((err) => {
+        recordingModules.delete(ctx);
+        throw err;
+      }));
+    }
+    await Promise.all([recordingModules.get(ctx), ctx.resume()]);
+    if (recordingTake !== take) return;
+    take.input = inp.chan;
+    if (!take.input) throw new Error('오디오 입력이 연결되어 있지 않습니다');
+    take.loop = activeRecordingLoop();
+    take.start = take.loop?.start ?? audio.currentTime;
+    take.end = Math.min(state.duration, take.loop?.end ?? state.duration);
+    if (take.start >= take.end) throw new Error('녹음할 구간의 시작 위치를 선택해 주세요');
+    if (take.loop) audio.currentTime = take.start;
+    const seek = audio.seeking ? new Promise((resolve) => {
+      const { signal } = take.controller;
+      audio.addEventListener('seeked', resolve, { once: true, signal });
+      signal.addEventListener('abort', resolve, { once: true });
+    }) : null;
+    await Promise.all([audio.play(), seek]);
+    if (recordingTake !== take) return;
+    if (audio.paused || take.input !== inp.chan) throw new Error('재생 또는 입력이 중단되었습니다');
+    if (!take.loop) take.start = audio.currentTime;
+    take.rate = audio.playbackRate;
+    take.sampleRate = ctx.sampleRate;
+    const frameLimit = Math.floor((take.end - take.start) * take.sampleRate / take.rate);
+    if (!frameLimit) throw new Error('녹음 구간이 너무 짧습니다');
+    take.node = new AudioWorkletNode(ctx, 'loop-partner-recording', {
+      channelCount: 1,
+      channelCountMode: 'explicit',
+      outputChannelCount: [1],
+      processorOptions: { startFrame: Math.round(ctx.currentTime * ctx.sampleRate), frameLimit },
+    });
+    take.node.onprocessorerror = () => failRecording(take, new Error('입력 신호를 처리할 수 없습니다'));
+    take.node.port.onmessage = ({ data }) => {
+      if (recordingTake !== take) return;
+      if (data.samples) appendRecording(take, data.samples);
+      if (data.done) finishRecording(take);
+    };
+    take.input.connect(take.node);
+    take.node.connect(ctx.destination);
+    take.phase = 'recording';
+    updateRecordingUI();
+  } catch (err) {
+    failRecording(take, err);
+  }
+}
+
+function appendRecording(take, samples) {
+  const start = take.start + take.frames * take.rate / take.sampleRate;
+  const duration = samples.length * take.rate / take.sampleRate;
+  const mono = { numberOfChannels: 1, length: samples.length, getChannelData: () => samples };
+  take.preview.push({
+    start, end: start + duration, origin: start, duration,
+    peaks: computePeaks(mono, Math.min(64, samples.length)),
+  });
+  take.chunks.push(samples);
+  take.frames += samples.length;
+  addRecordingPracticeTime(samples.length * 1000 / take.sampleRate);
+  drawRecordingWave();
+}
+
+function stopRecording() {
+  const take = recordingTake;
+  if (!take || take.phase === 'finishing') return;
+  if (!take.node) {
+    finishRecording(take);
+    return;
+  }
+  take.phase = 'finishing';
+  take.node.port.postMessage({ stop: true });
+  updateRecordingUI();
+}
+
+function finishRecording(take) {
+  disconnectRecording(take);
+  recordingTake = null;
+  void flushPracticeTime();
+  if (take.frames) {
+    try {
+      const buffer = inp.ctx.createBuffer(1, take.frames, take.sampleRate);
+      let offset = 0;
+      for (const chunk of take.chunks) {
+        buffer.copyToChannel(chunk, 0, offset);
+        offset += chunk.length;
+      }
+      const duration = buffer.duration * take.rate;
+      const clip = {
+        start: take.start, end: Math.min(take.end, take.start + duration),
+        origin: take.start, duration, rate: take.rate, buffer,
+        peaks: computePeaks(buffer, Math.min(PEAK_BUCKETS, take.frames)),
+      };
+      recordingClips = replaceRecordingRange(recordingClips, clip);
+      markDirty(state.metaDirty);
+      if (state.projectId && state.serverOk) {
+        const source = state.objectUrl;
+        saveRecordingTrack(state.projectId).then(() => {
+          if (state.objectUrl === source) markDirty(state.metaDirty);
+        }).catch((err) => {
+          if (state.objectUrl === source) toast('녹음 저장 실패 · ' + err.message, 5000);
+        });
+      }
+    } catch (err) {
+      toast('녹음 처리 실패 · ' + err.message);
+    }
+  }
+  drawRecordingWave();
+  syncRecordingPlayback();
+}
+
+function replaceRecordingRange(clips, replacement) {
+  const result = [];
+  for (const clip of clips) {
+    if (clip.end <= replacement.start || clip.start >= replacement.end) {
+      result.push(clip);
+      continue;
+    }
+    if (clip.start < replacement.start) result.push({ ...clip, end: replacement.start });
+    if (clip.end > replacement.end) result.push({ ...clip, start: replacement.end });
+  }
+  result.push(replacement);
+  return result.sort((a, b) => a.start - b.start);
+}
+
+function failRecording(take, err) {
+  if (recordingTake !== take) return;
+  finishRecording(take);
+  toast('녹음 중단 · ' + err.message, 4000);
+}
+
+function stopRecordingPlayback() {
+  recordingPlaybackRequest++;
+  for (const source of recordingSources) {
+    source.stop();
+    source.disconnect();
+  }
+  recordingSources = [];
+}
+
+async function syncRecordingPlayback() {
+  stopRecordingPlayback();
+  if (!recordingClips.length || recordingMix === 'mute' || recordingTake || audio.paused || audio.seeking || audio.readyState < 3) return;
+  const request = recordingPlaybackRequest;
+  let ctx;
+  try {
+    ctx = inp.ctx || (recordingPlaybackContext ||= new AudioContext());
+    await ctx.resume();
+  } catch { return; }
+  if (request !== recordingPlaybackRequest) return;
+  if (recordingOutput?.context !== ctx) {
+    recordingOutput?.disconnect();
+    recordingOutput = ctx.createGain();
+    recordingOutput.gain.value = recordingVolume.valueAsNumber / 100;
+    recordingOutput.connect(ctx.destination);
+  }
+  const position = audio.currentTime;
+  const rate = audio.playbackRate;
+  const anchor = ctx.currentTime;
+  for (const clip of recordingClips) {
+    const start = Math.max(clip.start, position);
+    const end = clip.end;
+    if (end <= start) continue;
+    const source = ctx.createBufferSource();
+    source.buffer = clip.buffer;
+    source.playbackRate.value = rate / clip.rate;
+    source.connect(recordingOutput);
+    source.onended = () => {
+      source.disconnect();
+      recordingSources = recordingSources.filter((node) => node !== source);
+    };
+    source.start(anchor + (start - position) / rate, (start - clip.origin) / clip.rate, (end - start) / clip.rate);
+    recordingSources.push(source);
+  }
+}
+
+function updateRecordingTransport() {
+  moveRecordingHead();
+  const take = recordingTake;
+  if (take?.phase !== 'recording') return false;
+  if (audio.currentTime >= take.end || take.loop !== activeRecordingLoop()) stopRecording();
+  return !!take.loop;
+}
+
+function setRecordingLaneVisible(visible) {
+  recordingLane.hidden = !visible;
+  $('btnRecPanel').setAttribute('aria-expanded', String(visible));
+  $('btnRecPanel').classList.toggle('active', visible);
+  drawRecordingWave();
+}
+
+function isRecordingSolo() {
+  return recordingMix === 'solo';
+}
+
+function applyRecordingMix() {
+  const solo = isRecordingSolo();
+  audio.muted = solo;
+  audio.volume = $('volRange').value / 100 * (recordingMix === 'focus' ? 0.25 : 1);
+  if (metro.output) metro.output.gain.value = solo ? 0 : 1;
+  inpApplyMonitorGain();
+}
+
+$('btnRecPanel').onclick = () => setRecordingLaneVisible(recordingLane.hidden);
+recordButton.onclick = () => recordingTake ? stopRecording() : startRecording();
+recordingVolume.oninput = () => {
+  const volume = recordingVolume.valueAsNumber;
+  $('recordingVolumeValue').value = `${volume}%`;
+  if (recordingOutput) {
+    recordingOutput.gain.setTargetAtTime(volume / 100, recordingOutput.context.currentTime, 0.015);
+  }
+};
+const recordingMixButtons = {
+  mute: $('btnRecordingMute'), solo: $('btnRecordingSolo'), focus: $('btnRecordingFocus'),
+};
+for (const [mode, button] of Object.entries(recordingMixButtons)) {
+  button.onclick = () => {
+    const wasMuted = recordingMix === 'mute';
+    recordingMix = recordingMix === mode ? null : mode;
+    for (const [key, control] of Object.entries(recordingMixButtons)) {
+      control.classList.toggle('active', key === recordingMix);
+      control.setAttribute('aria-pressed', String(key === recordingMix));
+    }
+    applyRecordingMix();
+    if (wasMuted !== (recordingMix === 'mute')) syncRecordingPlayback();
+  };
+}
+recordingWave.onclick = (event) => {
+  if (!state.duration) return;
+  stopRecording();
+  audio.currentTime = xToTime(event.offsetX);
+};
+for (const event of ['playing', 'seeked']) audio.addEventListener(event, syncRecordingPlayback);
+for (const event of ['seeking', 'waiting', 'pause', 'ended', 'ratechange']) {
+  audio.addEventListener(event, () => {
+    if (recordingTake?.phase === 'recording' && (event !== 'pause' || audio.paused)) stopRecording();
+    if (event === 'ratechange') syncRecordingPlayback();
+    else stopRecordingPlayback();
+  });
+}
+new ResizeObserver(drawRecordingWave).observe(recordingWave);

@@ -15,8 +15,10 @@
   <header class="topbar">
     <div class="logo">LT</div>
 
-    <button class="btn icon" id="btnOpen" title="음원 파일 열기 (O)">📂</button>
-    <div class="filename" id="fileName">음원 파일을 열거나 여기로 드래그하세요</div>
+    <button class="btn" id="btnOpen" title="음원 파일 또는 YouTube 링크 가져오기">📂 가져오기</button>
+    <input class="filename" id="practiceName" aria-label="연습 이름" placeholder="음원 파일을 열거나 여기로 드래그하세요" maxlength="200" disabled>
+
+    <span id="practiceTime" class="practice-time" hidden></span>
 
     <div class="spacer"></div>
 
@@ -59,22 +61,21 @@
       </div>
       <div class="sep"></div>
       <button class="btn toggle" id="btnTuner">🎵 튜너</button>
-      <div class="field">
-        <span>A4</span>
-        <input type="number" id="tunerRef" class="num" min="415" max="466" step="1" value="440">
-        <span class="unit">Hz</span>
-      </div>
+      <button class="btn toggle" id="btnRecPanel" type="button" aria-expanded="false" aria-controls="recordingLane">REC Mode</button>
     </div>
     <div class="tuner" id="tunerPanel" hidden>
-      <div class="tuner-read">
-        <span class="tuner-note" id="tunerNote">—</span><span class="tuner-oct" id="tunerOct"></span>
-      </div>
       <div class="tuner-meter">
-        <div class="tuner-scale"><span>−50</span><span>0</span><span>+50</span></div>
-        <div class="tuner-track"><i class="tuner-center"></i><i class="tuner-needle" id="tunerNeedle"></i></div>
-        <div class="tuner-info"><span id="tunerCents"></span><span id="tunerHz"></span></div>
+        <div class="tuner-leds" id="tunerNeedle" aria-label="튜닝 편차"></div>
+        <div class="tuner-scale"><span>♭ −50¢</span><span>0¢</span><span>+50¢ ♯</span></div>
+        <div class="tuner-info">
+          <span class="tuner-read"><span class="tuner-note" id="tunerNote">—</span><span class="tuner-oct" id="tunerOct"></span></span>
+          <span id="tunerCents"></span><span id="tunerHz"></span>
+        </div>
       </div>
-      <div class="tuner-strings" id="tunerStrings" title="표준 튜닝 (6번줄 → 1번줄)"></div>
+      <div class="tuner-controls">
+        <label class="tuner-ref"><span>A4</span><input type="number" id="tunerRef" class="num" min="415" max="466" step="1" value="440"><span>Hz</span></label>
+        <button class="btn mute-btn" id="btnTunerMute" type="button" aria-pressed="false" title="튜너 입력 모니터 음소거">튜너 음소거</button>
+      </div>
     </div>
   </section>
 
@@ -108,11 +109,34 @@
   <section class="wavepanel" id="wavePanel">
     <canvas id="waveCanvas"></canvas>
     <canvas id="overlayCanvas"></canvas>
+    <div class="marker-track" id="markerTrack" role="group" aria-label="음원 마커" hidden>
+      <div class="marker-lane" id="markerLane" title="빈 위치를 더블클릭하여 마커 추가"></div>
+      <div class="marker-labels" id="markerLabels"></div>
+    </div>
     <div class="drophint" id="dropHint">
       <div>
         <strong>음원 파일을 드래그 앤 드롭</strong>
         <span>mp3 · m4a · wav · flac · ogg</span>
       </div>
+    </div>
+  </section>
+
+  <section class="recording-lane" id="recordingLane" aria-label="기타 녹음 트랙" hidden>
+    <div class="recording-bar">
+      <button class="btn rec-button" id="btnRecord" type="button" aria-keyshortcuts="R" disabled>● 녹음</button>
+      <button class="btn toggle" id="btnRecordingMute" type="button" aria-pressed="false">음소거</button>
+      <button class="btn toggle" id="btnRecordingSolo" type="button" aria-pressed="false" title="녹음 트랙만 재생">Solo</button>
+      <button class="btn toggle" id="btnRecordingFocus" type="button" aria-pressed="false" title="원곡 볼륨을 설정값의 25%로 낮춤">Focus</button>
+      <label class="field">
+        <span>녹음 볼륨</span>
+        <input type="range" id="recordingVolume" min="0" max="200" step="1" value="100">
+        <output class="num-ro" id="recordingVolumeValue" for="recordingVolume">100%</output>
+      </label>
+      <span id="recordingStatus" role="status">음원을 먼저 열어 주세요</span>
+    </div>
+    <div class="recording-wave" id="recordingWave">
+      <canvas id="recordingCanvas" aria-label="기타 녹음 파형"></canvas>
+      <div id="recordingHead" aria-hidden="true"></div>
     </div>
   </section>
 
@@ -128,6 +152,7 @@
     <button class="btn" id="btnIn"  title="현재 위치를 루프 시작점으로 (I)">⌐ In</button>
     <button class="btn toggle" id="btnLoop" title="루프 반복 On/Off (L)">⟲ Loop</button>
     <button class="btn" id="btnOut" title="현재 위치를 루프 끝점으로 (O)">Out ¬</button>
+    <button class="btn" id="btnAddMarker" type="button" title="현재 재생 위치에 마커 추가" disabled>＋ 마커</button>
 
     <div class="sep"></div>
 
@@ -138,13 +163,18 @@
 
     <div class="sep"></div>
 
+    <div class="field">
+      <span>조옮김</span>
+      <button class="btn step" id="btnTransposeDown" aria-label="한 반음 내리기" disabled>−</button>
+      <output class="num-ro" id="transposeValue" aria-label="현재 조옮김">0</output>
+      <button class="btn step" id="btnTransposeUp" aria-label="한 반음 올리기" disabled>+</button>
+    </div>
+
+    <div class="sep"></div>
+
     <div class="time"><span id="tCur">00:00.00</span> / <span id="tTot">00:00.00</span></div>
 
     <div class="spacer"></div>
-
-    <div class="loopinfo" id="loopInfo">루프 없음</div>
-
-    <div class="sep"></div>
 
     <button class="btn save" id="btnSave" title="음원 + 루프를 library/ 에 저장 (⌘S)">💾 저장</button>
     <div class="transport-panels">
@@ -153,14 +183,17 @@
     </div>
   </footer>
 
-  <!-- ───────────────── 루프 슬롯 10개 ───────────────── -->
-  <section class="loopbar">
+  <!-- ───────────────── LoopSet 및 루프 슬롯 ───────────────── -->
+  <section class="loopbar" aria-label="루프 프리셋">
     <div class="loopbar-head">
-      <span>Saved Loops</span>
-      <span class="hint">슬롯 선택 → 파형에서 드래그하면 구간 지정 &nbsp;·&nbsp; 휠: 확대/축소 &nbsp;·&nbsp; 휠버튼 드래그: 패닝</span>
+      <div class="loopset-switcher" role="group" aria-label="LoopSet 전환">
+        <button class="loopset-tab loopset-add" type="button" id="btnAddLoopSet" aria-label="LoopSet 추가" title="LoopSet 추가">+</button>
+      </div>
       <span class="count" id="loopCount">0 / 10</span>
     </div>
-    <div class="slots" id="slots"></div>
+    <div class="loopbar-body">
+      <div class="slots" id="slots"></div>
+    </div>
   </section>
 
 </div>
@@ -196,24 +229,88 @@
     <header>
       <strong>📚 연습 라이브러리</strong>
       <span class="path" id="libPath">library/</span>
+      <button class="btn" id="libFinder">Finder에서 열기</button>
+      <button class="btn" id="libFolder">폴더 변경</button>
       <button class="btn icon" id="libClose" title="닫기 (Esc)">✕</button>
     </header>
     <div class="liblist" id="libList"></div>
     <footer>
-      <span class="dimtext">음원 파일과 루프 정보가 함께 저장됩니다</span>
+      <span class="dimtext">음원 파일, 루프, 마커가 함께 저장됩니다</span>
       <div class="spacer"></div>
-      <button class="btn" id="btnExport" title="루프 구간만 .json 파일로 내보내기">⤓ json 내보내기</button>
-      <button class="btn" id="btnImport" title=".json 루프 파일 가져오기">⤒ json 가져오기</button>
+      <button class="btn" id="btnExport" title="루프와 마커를 .json 파일로 내보내기">⤓ json 내보내기</button>
+      <button class="btn" id="btnImport" title=".json 파일에서 루프와 마커 가져오기">⤒ json 가져오기</button>
     </footer>
   </div>
 </div>
+
+<dialog class="sheet edit-dialog" id="markerDialog" aria-labelledby="markerTitle">
+  <form id="markerForm">
+    <header><strong id="markerTitle">마커 추가</strong></header>
+    <div class="youtube-fields">
+      <label for="markerName">마커 이름</label>
+      <input id="markerName" maxlength="200" required autofocus>
+    </div>
+    <footer>
+      <button class="btn" id="markerDelete" type="button" hidden>삭제</button>
+      <div class="spacer"></div>
+      <button class="btn" id="markerCancel" type="button">취소</button>
+      <button class="btn" type="submit">저장</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="sheet edit-dialog" id="importDialog" aria-labelledby="importTitle">
+  <header><strong id="importTitle">음원 가져오기</strong></header>
+  <div class="import-options">
+    <button class="btn" id="importFile" type="button">음원 파일</button>
+    <button class="btn" id="importYouTube" type="button">YouTube 링크</button>
+  </div>
+  <footer>
+    <div class="spacer"></div>
+    <button class="btn" id="importClose" type="button">취소</button>
+  </footer>
+</dialog>
+
+<dialog class="sheet edit-dialog" id="libraryEdit" aria-labelledby="libraryEditTitle">
+  <form id="libraryEditForm">
+    <header><strong id="libraryEditTitle"></strong></header>
+    <div class="youtube-fields">
+      <label id="libraryEditLabel" for="libraryEditValue"></label>
+      <input id="libraryEditValue" required autofocus>
+      <div id="libraryEditStatus" role="status"></div>
+    </div>
+    <footer>
+      <div class="spacer"></div>
+      <button class="btn" id="libraryEditClose" type="button">취소</button>
+      <button class="btn" id="libraryEditSave" type="submit">저장</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="sheet" id="youtubeDialog" aria-labelledby="youtubeTitle">
+  <form id="youtubeForm">
+    <header><strong id="youtubeTitle">YouTube 음원 가져오기</strong></header>
+    <div class="youtube-fields">
+      <label for="youtubeUrl">YouTube 영상 또는 재생목록 링크</label>
+      <input id="youtubeUrl" type="url" placeholder="https://www.youtube.com/watch?v=…" required autofocus>
+      <div id="youtubeStatus" role="status"></div>
+    </div>
+    <footer>
+      <div class="spacer"></div>
+      <button class="btn" id="youtubeClose" type="button">닫기</button>
+      <button class="btn" id="youtubeSubmit" type="submit">다운로드</button>
+    </footer>
+  </form>
+</dialog>
 
 <input type="file" id="fileInput" accept="audio/*,.m4a,.mp3,.wav,.flac,.ogg,.aac" hidden>
 <input type="file" id="loopInput" accept=".json,application/json" hidden>
 <audio id="audio" preload="auto"></audio>
 
+  <script src="vendor/SignalsmithStretch.js"></script>
   <script src="app.js"></script>
   <script src="midi.js"></script>
   <script src="input.js"></script>
+  <script src="recording.js"></script>
 </body>
 </html>

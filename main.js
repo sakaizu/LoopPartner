@@ -49,6 +49,7 @@ function setupMediaPermissions() {
     try { return new URL(url).origin === APP_ORIGIN; }
     catch { return false; }
   };
+  let microphoneRequest;
 
   // Electron 33의 Chromium은 sysex: false 요청도 midiSysex 권한으로 전달한다.
   const isMidi = (permission) => permission === 'midi' || permission === 'midiSysex';
@@ -61,9 +62,13 @@ function setupMediaPermissions() {
     if (permission !== 'media') return callback(false);
     if (process.platform !== 'darwin') return callback(true);
     try {
-      const wantsAudio = !details.mediaTypes || details.mediaTypes.includes('audio');
-      const ok = wantsAudio ? await systemPreferences.askForMediaAccess('microphone') : false;
-      callback(ok);
+      if (details.mediaTypes && !details.mediaTypes.includes('audio')) return callback(false);
+      const status = systemPreferences.getMediaAccessStatus('microphone');
+      if (!microphoneRequest && status !== 'not-determined') return callback(status === 'granted');
+      microphoneRequest ??= systemPreferences.askForMediaAccess('microphone').finally(() => {
+        microphoneRequest = undefined;
+      });
+      callback(await microphoneRequest);
     } catch {
       callback(false);
     }
