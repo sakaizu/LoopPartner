@@ -20,11 +20,13 @@
   const grid = $('midiPads');
   const panel = $('midiPanel');
   const outputSelect = $('midiOutput');
+  const connectButton = $('midiConnect');
   const presetAdd = $('midiAddPreset');
   const rowAdd = $('midiAddRow');
   const shortcutInput = $('midiShortcut');
   const editor = $('midiPreset');
   const palette = $('midiColor');
+  const colorTrigger = $('midiColorTrigger');
   const paste = $('midiPastePad');
   const lastSent = $('midiLastSent');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -164,19 +166,18 @@
 
   function showOutputStatus() {
     if (!access) return;
-    $('midiStatus').textContent = outputSelect.disabled ? '연결된 MIDI 출력 장치 없음'
-      : outputSelect.value ? '출력 준비됨' : 'MIDI 출력 장치를 선택하세요';
+    $('midiStatus').textContent = outputSelect.value ? '출력 준비됨' : '연결된 MIDI 출력 장치 없음';
   }
 
   function renderOutputs() {
     const outputs = [...(access?.outputs.values() || [])].filter((port) => port.state === 'connected');
-    if (!outputId && outputs.length) {
+    if (outputs.length && !outputs.some((port) => port.id === outputId)) {
       outputId = outputs[0].id;
       savePreferences();
     }
-    outputSelect.replaceChildren(new Option('출력 장치 선택', ''));
-    for (const port of outputs) outputSelect.append(new Option(port.name || port.id, port.id));
-    outputSelect.value = outputs.some((port) => port.id === outputId) ? outputId : '';
+    const options = outputs.map((port) => new Option(port.name || port.id, port.id));
+    outputSelect.replaceChildren(...(options.length ? options : [new Option('출력 장치 없음', '')]));
+    outputSelect.value = outputs.length ? outputId : '';
     outputSelect.disabled = !outputs.length;
     showOutputStatus();
   }
@@ -401,9 +402,17 @@
   }
 
   function syncPalette(color) {
+    const picked = PALETTE.find(([, value]) => value === color);
+    colorTrigger.style.setProperty('--swatch', color || 'transparent');
+    colorTrigger.setAttribute('aria-label', picked ? `패드 색상: ${picked[0]}` : '패드 색상');
     for (const swatch of palette.children) {
       swatch.setAttribute('aria-pressed', String(swatch.dataset.color === color));
     }
+  }
+
+  function setPaletteOpen(open) {
+    palette.hidden = !open;
+    colorTrigger.setAttribute('aria-expanded', String(open));
   }
 
   function editPad() {
@@ -412,6 +421,7 @@
     editor.hidden = !pads.length;
     $('midiPadHeading').textContent = `패드 ${padLetter(selectedPad)} 설정`;
     $('midiName').value = pad?.name || '';
+    setPaletteOpen(false);
     syncPalette(pad?.color);
     shortcutInput.value = pad?.shortcut || '';
     $('midiType').value = pad?.message?.type || '';
@@ -489,22 +499,26 @@
     grid.querySelectorAll('.midi-pad-select')[selectedPad].focus();
   };
 
-  $('midiConnect').onclick = async () => {
+  async function connectMidi() {
     if (!navigator.requestMIDIAccess) {
       $('midiStatus').textContent = '이 환경은 Web MIDI를 지원하지 않습니다';
       return;
     }
-    $('midiConnect').disabled = true;
+    if (access || connectButton.disabled) return;
+    connectButton.disabled = true;
+    $('midiStatus').textContent = 'MIDI 출력 장치 확인 중…';
     try {
       access = await navigator.requestMIDIAccess({ sysex: false });
       access.onstatechange = renderOutputs;
       renderOutputs();
-      $('midiConnect').textContent = 'MIDI 출력';
+      connectButton.hidden = true;
     } catch {
       $('midiStatus').textContent = 'MIDI 출력에 접근할 수 없습니다';
-      $('midiConnect').disabled = false;
+      connectButton.hidden = false;
+      connectButton.disabled = false;
     }
-  };
+  }
+  connectButton.onclick = connectMidi;
   outputSelect.onchange = () => {
     outputId = outputSelect.value;
     savePreferences();
@@ -556,9 +570,22 @@
     swatch.onclick = () => {
       updatePad({ color });
       syncPalette(color);
+      setPaletteOpen(false);
+      colorTrigger.focus();
     };
     palette.append(swatch);
   }
+  colorTrigger.onclick = () => setPaletteOpen(palette.hidden);
+  const picker = colorTrigger.parentElement;
+  document.addEventListener('pointerdown', (event) => {
+    if (!palette.hidden && !picker.contains(event.target)) setPaletteOpen(false);
+  });
+  picker.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || palette.hidden) return;
+    event.preventDefault();
+    setPaletteOpen(false);
+    colorTrigger.focus();
+  });
   $('midiCopyPad').onclick = () => {
     const { name, color, shortcut, message } = presets[activePreset].pads[selectedPad];
     clipboard = structuredClone({ name, color, shortcut, message });
@@ -584,6 +611,7 @@
   toggle.onclick = () => {
     const open = panel.hidden;
     panel.hidden = !open;
+    if (!open) setPaletteOpen(false);
     toggle.setAttribute('aria-expanded', String(open));
     toggle.classList.toggle('active', open);
     window.loopPartnerWindow?.setMidiPanelOpen(open);
@@ -616,4 +644,5 @@
     },
   };
   refreshMarkerMidiLabels();
+  void connectMidi();
 })();

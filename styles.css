@@ -420,11 +420,24 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
 }
 #midiName { width: 9em; }
 .midi-shortcut { width: 6em; }
+.midi-color-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.midi-color-preview {
+  width: 15px;
+  height: 15px;
+  border: 1px solid #ffffff55;
+  border-radius: 4px;
+  background: var(--swatch);
+}
 .midi-palette {
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 4px;
   max-width: 282px;
+  margin-top: 6px;
 }
 .midi-palette button {
   width: 100%;

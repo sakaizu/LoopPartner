@@ -200,7 +200,7 @@
   <section class="midibar" id="midiPanel" aria-labelledby="midiHeading" hidden>
     <h2 id="midiHeading">MIDI 출력</h2>
     <div class="midi-toolbar">
-      <button class="btn" id="midiConnect">MIDI 출력 연결</button>
+      <button class="btn" id="midiConnect" type="button" hidden>MIDI 출력 연결</button>
       <select id="midiOutput" aria-label="MIDI 출력 장치" disabled></select>
       <span id="midiStatus" role="status"></span>
     </div>
@@ -217,7 +217,13 @@
             <label>이름 <input id="midiName" maxlength="40" size="12"></label>
             <label>단축키 <input id="midiShortcut" class="midi-shortcut" readonly placeholder="키 누르기" title="영문 또는 숫자 키를 누르세요. 삭제는 Backspace 또는 Delete."></label>
           </div>
-          <div class="midi-palette" id="midiColor" role="group" aria-label="패드 색상"></div>
+          <div class="midi-color-picker">
+            <button class="btn midi-color-trigger" id="midiColorTrigger" type="button" aria-controls="midiColor" aria-expanded="false">
+              <span class="midi-color-preview" aria-hidden="true"></span>
+              <span>색상</span>
+            </button>
+            <div class="midi-palette" id="midiColor" role="group" aria-label="패드 색상" hidden></div>
+          </div>
           <div class="midi-fields">
             <label>메시지 <select id="midiType">
               <option value="">지정 안 함</option>
