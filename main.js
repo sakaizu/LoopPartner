@@ -7,6 +7,7 @@
 const { app, BrowserWindow, ipcMain, Menu, screen, session, systemPreferences } = require('electron');
 const path = require('path');
 const http = require('http');
+const fs = require('fs');
 
 const PORT = Number(process.env.PORT) || 4178;
 const APP_ORIGIN = `http://localhost:${PORT}`;
@@ -95,12 +96,43 @@ async function createWindow() {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
+function isAppFrame(event) {
+  return !!mainWindow && event.sender === mainWindow.webContents &&
+    event.senderFrame === mainWindow.webContents.mainFrame &&
+    !!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`);
+}
+
+function setupMidiPreferences() {
+  const directory = app.getPath('userData');
+  const file = path.join(directory, 'midi-preferences.json');
+  ipcMain.handle('midi-preferences-load', (event) => {
+    if (!isAppFrame(event)) throw new Error('Invalid MIDI preferences request');
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+    catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  });
+  ipcMain.handle('midi-preferences-save', (event, preferences) => {
+    if (!isAppFrame(event) || !Array.isArray(preferences?.presets)) {
+      throw new Error('Invalid MIDI preferences request');
+    }
+    fs.mkdirSync(directory, { recursive: true });
+    const temporary = `${file}.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(temporary, JSON.stringify(preferences), { mode: 0o600 });
+      fs.renameSync(temporary, file);
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
+  });
+}
+
 function setupMidiPanelResize() {
   const layouts = new WeakMap();
   ipcMain.on('midi-panel-open', (event, open) => {
     const win = mainWindow;
-    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
-        !event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`) || typeof open !== 'boolean') return;
+    if (!isAppFrame(event) || typeof open !== 'boolean') return;
     let layout = layouts.get(win);
     if (!layout) {
       layout = { open: false, expansion: null };
@@ -187,6 +219,7 @@ app.whenReady().then(() => {
   buildMenu();
   setupMediaPermissions();
   setupMidiPanelResize();
+  setupMidiPreferences();
   createWindow();
 });
 
