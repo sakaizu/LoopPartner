@@ -1962,11 +1962,8 @@ document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.isComposing || importDialog.open || youtubeDialog.open || libraryEdit.open || markerDialog.open) return;
   const k = e.key;
   const libOpen = !$('libModal').classList.contains('hidden');
-  const playbackControl = k === ' ' && !libOpen && !e.metaKey && !e.ctrlKey && !e.altKey &&
-    (!isShortcutTextEntry(e.target) || e.target.matches('input[type="number"], #midiShortcut'));
-  const recordingVolumeShortcut = e.target.id === 'recordingVolume' && k.toLowerCase() === 'r';
-  if (!playbackControl && !recordingVolumeShortcut &&
-      e.target.closest('input, select, textarea, [contenteditable]')) return;
+  const playbackControl = k === ' ' && e.target.matches?.('input[type="number"], #midiShortcut');
+  if (!playbackControl && isShortcutTextEntry(e.target)) return;
 
   // ⌘S 저장 · ⌘O 라이브러리
   if ((e.metaKey || e.ctrlKey) && (k === 's' || k === 'o')) {
@@ -1998,13 +1995,15 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'l' || k === 'L') setLoopEnabled(!state.loopEnabled);
   else if (k === 'ArrowLeft')  { audio.currentTime = Math.max(0, audio.currentTime - (e.shiftKey ? 1 : 5)); }
   else if (k === 'ArrowRight') { audio.currentTime = Math.min(state.duration, audio.currentTime + (e.shiftKey ? 1 : 5)); }
-  else if (k === 'ArrowUp')    { e.preventDefault(); jumpLoop(-1); }
-  else if (k === 'ArrowDown')  { e.preventDefault(); jumpLoop(1); }
+  else if (k === 'ArrowUp')    { jumpLoop(-1); }
+  else if (k === 'ArrowDown')  { jumpLoop(1); }
   else if (k === '[') nudgeRate(-5);
   else if (k === ']') nudgeRate(5);
   else if (k === '-' || k === '_') zoomStep(1.6);
   else if (k === '=' || k === '+') zoomStep(1 / 1.6);
   else if (k === 'f' || k === 'F') fitView();
+  else return;
+  e.preventDefault();
 });
 
 function setRate(v) {
