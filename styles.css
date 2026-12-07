@@ -251,7 +251,7 @@ body{
 .loopset-item:is(:hover,:focus-within) :is(.rename,.clear):disabled{opacity:.35;cursor:default}
 .slot.filled:is(:hover,:focus-within):not(:has(.edit)){padding-right:40px}
 :is(.slot,.loopset-item):has(.edit) :is(.rename,.clear){display:none}
-.loopbar .edit{
+:is(.loopbar,.midi-presets) .edit{
   min-width:0;background:#000;border:1px solid var(--accent);border-radius:4px;
   color:#fff;font-size:11.5px;padding:4px;outline:none;
 }
@@ -382,19 +382,23 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
   background: var(--panel);
 }
 .midibar h2 { margin: 0 0 12px; font-size: 15px; }
-.midi-toolbar, .midibar form, .midibar label {
+.midi-toolbar, .midi-fields, .midibar label {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 .midibar [hidden] { display: none; }
+.midi-presets { margin-top: 14px; container-type: inline-size; }
 .midibar form {
+  display: grid;
+  gap: 8px;
   margin-top: 14px;
-  padding-top: 14px;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
 }
-.midibar select, #midiName {
+.midibar form h3 { margin: 0; font-size: 13px; }
+.midibar select, #midiName, .midi-shortcut {
   min-width: 0;
   max-width: 100%;
   padding: 4px 6px;
@@ -404,20 +408,80 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
   color: var(--text);
   font: inherit;
 }
+#midiName { width: 9em; }
+.midi-shortcut { width: 6em; }
+#midiColor {
+  width: 32px;
+  height: 26px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel2);
+}
 #midiStatus { color: var(--dim); }
 .midi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
-  margin-top: 14px;
 }
-.midi-grid .btn {
+.midi-pad {
+  position: relative;
   min-width: 0;
-  min-height: 56px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  aspect-ratio: 1;
 }
+.midi-pad-select {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 3px;
+  width: 100%;
+  padding: clamp(4px, 1vw, 9px);
+  border: 1px solid #ffffff26;
+  border-radius: 7px;
+  background: linear-gradient(#0005, #0009), var(--pad-color, var(--panel2));
+  color: white;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+.midi-pad-select:hover { border-color: #ffffffa0; }
+.midi-pad-select[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.midi-pad-select:focus-visible, .midi-pad-send:focus-visible { outline: 2px solid white; outline-offset: -2px; }
+.midi-pad-letter { font-weight: 700; line-height: 1; }
+.midi-pad-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-width: 100%;
+  margin-top: auto;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+.midi-pad-shortcut { font: 10px/1.1 ui-monospace, monospace; opacity: .85; }
+.midi-pad-shortcut:empty { display: none; }
+@container (max-width: 300px) {
+  .midi-pad-shortcut { display: none; }
+}
+.midi-pad-send {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #ffffff55;
+  border-radius: 5px;
+  background: #151515d9;
+  color: white;
+  font-size: 10px;
+  cursor: pointer;
+}
+.midi-pad-send:disabled { opacity: .5; cursor: default; }
+.midi-add-row { width: 100%; margin-top: 8px; font-size: 15px; }
 
 /* ── 입력 · 모니터 · 튜너 ── */
 .inputbar{

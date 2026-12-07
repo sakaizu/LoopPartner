@@ -204,22 +204,39 @@
       <select id="midiOutput" aria-label="MIDI 출력 장치" disabled></select>
       <span id="midiStatus" role="status"></span>
     </div>
-    <div class="midi-grid" id="midiPads"></div>
-    <form id="midiPreset">
-      <label>패드 <select id="midiPadIndex"></select></label>
-      <label>이름 <input id="midiName" maxlength="40" size="12"></label>
-      <label>메시지 <select id="midiType">
-        <option value="cc">Control Change</option>
-        <option value="program">Program Change</option>
-        <option value="noteOn">Note On</option>
-        <option value="noteOff">Note Off</option>
-      </select></label>
-      <label>채널 <input id="midiChannel" class="num" type="number" min="1" max="16" value="1" required></label>
-      <label>번호 <input id="midiNumber" class="num" type="number" min="0" max="127" value="0" required></label>
-      <label id="midiValueLabel">값 <input id="midiValue" class="num" type="number" min="0" max="127" value="127" required></label>
-      <button class="btn" type="submit">프리셋 저장</button>
-      <button class="btn" type="button" id="midiClearPad">비우기</button>
-    </form>
+    <div class="midi-presets">
+      <div class="loopset-switcher" role="group" aria-label="MIDI 프리셋">
+        <button class="loopset-tab loopset-add" type="button" id="midiAddPreset" aria-label="프리셋 추가" title="프리셋 추가">+</button>
+      </div>
+      <div class="loopbar-body" id="midiPresetBody">
+        <div class="midi-grid" id="midiPads" role="group" aria-label="MIDI 패드"></div>
+        <button class="btn midi-add-row" type="button" id="midiAddRow" aria-label="패드 4개 추가" title="패드 4개 추가">+</button>
+        <form id="midiPreset">
+          <h3 id="midiPadHeading"></h3>
+          <div class="midi-fields">
+            <label>이름 <input id="midiName" maxlength="40" size="12"></label>
+            <label>색 <input id="midiColor" type="color" value="#444444"></label>
+            <label>단축키 <input id="midiShortcut" class="midi-shortcut" readonly placeholder="키 누르기" title="영문 또는 숫자 키를 누르세요. 삭제는 Backspace 또는 Delete."></label>
+          </div>
+          <div class="midi-fields">
+            <label>메시지 <select id="midiType">
+              <option value="">지정 안 함</option>
+              <option value="cc">Control Change</option>
+              <option value="program">Program Change</option>
+              <option value="noteOn">Note On</option>
+              <option value="noteOff">Note Off</option>
+            </select></label>
+            <label id="midiChannelLabel">채널 <input id="midiChannel" class="num" type="number" min="1" max="16" value="1" required></label>
+            <label id="midiNumberLabel">번호 <input id="midiNumber" class="num" type="number" min="0" max="127" value="0" required></label>
+            <label id="midiValueLabel">값 <input id="midiValue" class="num" type="number" min="0" max="127" value="127" required></label>
+          </div>
+          <div class="midi-fields">
+            <button class="btn" type="submit">패드 저장</button>
+            <button class="btn" type="button" id="midiClearPad">비우기</button>
+          </div>
+        </form>
+      </div>
+    </div>
   </section>
 </div>
 
