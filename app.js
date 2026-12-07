@@ -1366,8 +1366,9 @@ document.addEventListener('keydown', (e) => {
   if (importDialog.open || youtubeDialog.open || libraryEdit.open) return;
   const k = e.key;
   if (e.isComposing) return;
-  const recordingVolumeShortcut = e.target.id === 'recordingVolume' && (k === ' ' || k.toLowerCase() === 'r');
-  if (!recordingVolumeShortcut && e.target.closest('input, select, textarea, [contenteditable]')) return;
+  const recordShortcut = k === 'F5' && !e.shiftKey && !e.altKey;
+  const recordingVolumeShortcut = e.target.id === 'recordingVolume' && k === ' ';
+  if (!recordShortcut && !recordingVolumeShortcut && e.target.closest('input, select, textarea, [contenteditable]')) return;
 
   // ⌘S 저장 · ⌘O 라이브러리
   if ((e.metaKey || e.ctrlKey) && (k === 's' || k === 'o')) {
@@ -1380,11 +1381,11 @@ document.addEventListener('keydown', (e) => {
   const libOpen = !$('libModal').classList.contains('hidden');
   if (libOpen) { if (k === 'Escape') closeLibrary(); return; }
 
-  if (k === ' ' || k.toLowerCase() === 'r') {
+  if (k === ' ' || recordShortcut) {
     e.preventDefault();
     if (e.repeat) return;
-    if (k !== ' ') {
-      setRecordingLaneVisible(true);
+    if (recordShortcut) {
+      setRecordingWaveVisible(true);
       startRecording();
     } else if (recordingTake) {
       stopRecording();

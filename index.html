@@ -64,7 +64,6 @@
         <input type="number" id="tunerRef" class="num" min="415" max="466" step="1" value="440">
         <span class="unit">Hz</span>
       </div>
-      <button class="btn toggle" id="btnRecPanel" type="button" aria-expanded="false" aria-controls="recordingLane">REC Mode</button>
     </div>
     <div class="tuner" id="tunerPanel" hidden>
       <div class="tuner-leds" id="tunerNeedle" aria-label="튜닝 편차"></div>
@@ -114,10 +113,11 @@
     </div>
   </section>
 
-  <section class="recording-lane" id="recordingLane" aria-label="기타 녹음 트랙" hidden>
+  <section class="recording-lane" id="recordingLane" aria-label="기타 녹음 트랙">
     <div class="recording-bar">
-      <button class="btn rec-button" id="btnRecord" type="button" aria-keyshortcuts="R" disabled>● 녹음</button>
-      <button class="btn toggle" id="btnRecordingMute" type="button" aria-pressed="false">음소거</button>
+      <button class="btn toggle" id="btnRecPanel" type="button" aria-expanded="false" aria-controls="recordingWave">REC Mode</button>
+      <button class="btn rec-button" id="btnRecord" type="button" aria-label="녹음 시작" aria-keyshortcuts="F5" title="녹음 시작 (F5)" disabled>●</button>
+      <button class="btn toggle" id="btnRecordingMute" type="button" aria-pressed="false">Mute</button>
       <button class="btn toggle" id="btnRecordingSolo" type="button" aria-pressed="false" title="녹음 트랙만 재생">Solo</button>
       <button class="btn toggle" id="btnRecordingFocus" type="button" aria-pressed="false" title="원곡 볼륨을 설정값의 25%로 낮춤">Focus</button>
       <label class="field">
@@ -127,8 +127,8 @@
       </label>
       <span id="recordingStatus" role="status">음원을 먼저 열어 주세요</span>
     </div>
-    <div class="recording-wave" id="recordingWave">
-      <canvas id="recordingCanvas" aria-label="기타 녹음 파형"></canvas>
+    <div class="recording-wave" id="recordingWave" hidden>
+      <canvas id="recordingCanvas" aria-label="기타 녹음 좌우 파형"></canvas>
       <div id="recordingHead" aria-hidden="true"></div>
     </div>
   </section>
