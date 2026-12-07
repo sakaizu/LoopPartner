@@ -37,10 +37,12 @@
     },
     "files": [
       "main.js",
+      "preload.js",
       "server.js",
       "index.html",
       "app.js",
       "input.js",
+      "midi.js",
       "recording.js",
       "recording-processor.js",
       "styles.css",

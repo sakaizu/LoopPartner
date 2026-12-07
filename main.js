@@ -4,11 +4,14 @@
    - 패키징 시 PracticeFiles → ~/Documents/LoopPartner/PracticeFiles
    ============================================================ */
 
-const { app, BrowserWindow, Menu, session, systemPreferences } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, screen, session, systemPreferences } = require('electron');
 const path = require('path');
 const http = require('http');
+const fs = require('fs');
 
 const PORT = Number(process.env.PORT) || 4178;
+const APP_ORIGIN = `http://localhost:${PORT}`;
+const MIDI_PANEL_WIDTH = 480;
 
 // 패키지 앱일 때만 PracticeFiles 위치를 Documents 아래로 이동
 if (app.isPackaged) {
@@ -41,17 +44,23 @@ function waitForServer() {
   });
 }
 
-/** 오디오 입력(마이크) 권한 — 우리 로컬 서버 페이지에만 허용하고, macOS 에서는 시스템 권한 창을 띄운다 */
+/** 오디오 입력과 MIDI 권한은 내장 서버 출처에 한해 허용한다. */
 function setupMediaPermissions() {
-  const origin = `http://localhost:${PORT}`;
-  const isOurs = (url) => typeof url === 'string' && url.startsWith(origin);
+  const isOurs = (url) => {
+    try { return new URL(url).origin === APP_ORIGIN; }
+    catch { return false; }
+  };
   let microphoneRequest;
 
+  // Electron 33의 Chromium은 sysex: false 요청도 midiSysex 권한으로 전달한다.
+  const isMidi = (permission) => permission === 'midi' || permission === 'midiSysex';
   session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
-    permission === 'media' && isOurs(requestingOrigin));
+    (permission === 'media' || isMidi(permission)) && isOurs(requestingOrigin));
 
   session.defaultSession.setPermissionRequestHandler(async (wc, permission, callback, details) => {
-    if (permission !== 'media' || !isOurs(details.requestingUrl || wc.getURL())) return callback(false);
+    if (!isOurs(details.requestingUrl || wc?.getURL())) return callback(false);
+    if (isMidi(permission)) return callback(details.isMainFrame);
+    if (permission !== 'media') return callback(false);
     if (process.platform !== 'darwin') return callback(true);
     try {
       if (details.mediaTypes && !details.mediaTypes.includes('audio')) return callback(false);
@@ -79,11 +88,82 @@ async function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      preload: path.join(__dirname, 'preload.js'),
     },
   });
 
-  mainWindow.loadURL(`http://localhost:${PORT}`);
+  mainWindow.loadURL(APP_ORIGIN);
   mainWindow.on('closed', () => { mainWindow = null; });
+}
+
+function isAppFrame(event) {
+  return !!mainWindow && event.sender === mainWindow.webContents &&
+    event.senderFrame === mainWindow.webContents.mainFrame &&
+    !!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`);
+}
+
+function setupMidiPreferences() {
+  const directory = app.getPath('userData');
+  const file = path.join(directory, 'midi-preferences.json');
+  ipcMain.handle('midi-preferences-load', (event) => {
+    if (!isAppFrame(event)) throw new Error('Invalid MIDI preferences request');
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+    catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  });
+  ipcMain.handle('midi-preferences-save', (event, preferences) => {
+    if (!isAppFrame(event) || !Array.isArray(preferences?.presets)) {
+      throw new Error('Invalid MIDI preferences request');
+    }
+    fs.mkdirSync(directory, { recursive: true });
+    const temporary = `${file}.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(temporary, JSON.stringify(preferences), { mode: 0o600 });
+      fs.renameSync(temporary, file);
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
+  });
+}
+
+function setupMidiPanelResize() {
+  const layouts = new WeakMap();
+  ipcMain.on('midi-panel-open', (event, open) => {
+    const win = mainWindow;
+    if (!isAppFrame(event) || typeof open !== 'boolean') return;
+    let layout = layouts.get(win);
+    if (!layout) {
+      layout = { open: false, expansion: null };
+      layouts.set(win, layout);
+      win.on('leave-full-screen', () => syncMidiPanelWidth(win, layout));
+      win.on('unmaximize', () => syncMidiPanelWidth(win, layout));
+    }
+    layout.open = open;
+    syncMidiPanelWidth(win, layout);
+  });
+}
+
+function syncMidiPanelWidth(win, layout) {
+  if (win.isFullScreen() || win.isMaximized() || layout.open === Boolean(layout.expansion)) return;
+  const bounds = win.getBounds();
+  const area = screen.getDisplayMatching(bounds).workArea;
+  const right = area.x + area.width;
+  if (layout.open) {
+    const addedWidth = Math.min(MIDI_PANEL_WIDTH, area.width - bounds.width);
+    if (addedWidth <= 0) return;
+    const width = bounds.width + addedWidth;
+    const x = Math.max(area.x, Math.min(bounds.x, right - width));
+    layout.expansion = { addedWidth, leftShift: bounds.x - x };
+    win.setBounds({ ...bounds, x, width });
+  } else {
+    const { addedWidth, leftShift } = layout.expansion;
+    const width = Math.max(win.getMinimumSize()[0], bounds.width - addedWidth);
+    const x = Math.max(area.x, Math.min(bounds.x + leftShift, right - width));
+    layout.expansion = null;
+    win.setBounds({ ...bounds, x, width });
+  }
 }
 
 function buildMenu() {
@@ -138,6 +218,8 @@ function buildMenu() {
 app.whenReady().then(() => {
   buildMenu();
   setupMediaPermissions();
+  setupMidiPanelResize();
+  setupMidiPreferences();
   createWindow();
 });
 

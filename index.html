@@ -8,6 +8,7 @@
 </head>
 <body>
 
+<div class="workspace">
 <div class="app">
 
   <!-- ───────────────── 상단 바 ───────────────── -->
@@ -177,7 +178,10 @@
     <div class="spacer"></div>
 
     <button class="btn save" id="btnSave" title="음원 + 루프를 library/ 에 저장 (⌘S)">💾 저장</button>
-    <button class="btn" id="btnLibrary" title="저장된 연습 목록 열기 (⌘O)">📚 라이브러리</button>
+    <div class="transport-panels">
+      <button class="btn" id="btnLibrary" title="저장된 연습 목록 열기 (⌘O)">📚 라이브러리</button>
+      <button class="btn toggle" id="btnMidi" type="button" aria-controls="midiPanel" aria-expanded="false">MIDI</button>
+    </div>
   </footer>
 
   <!-- ───────────────── LoopSet 및 루프 슬롯 ───────────────── -->
@@ -193,6 +197,58 @@
     </div>
   </section>
 
+</div>
+  <section class="midibar" id="midiPanel" aria-labelledby="midiHeading" hidden>
+    <h2 id="midiHeading">MIDI 출력</h2>
+    <div class="midi-toolbar">
+      <button class="btn" id="midiConnect" type="button" hidden>MIDI 출력 연결</button>
+      <select id="midiOutput" aria-label="MIDI 출력 장치" disabled></select>
+      <span id="midiStatus" role="status"></span>
+    </div>
+    <div class="midi-presets">
+      <div class="loopset-switcher" role="group" aria-label="MIDI 프리셋">
+        <button class="loopset-tab loopset-add" type="button" id="midiAddPreset" aria-label="프리셋 추가" title="프리셋 추가">+</button>
+      </div>
+      <div class="loopbar-body" id="midiPresetBody">
+        <div class="midi-grid" id="midiPads" role="group" aria-label="MIDI 패드"></div>
+        <button class="btn midi-add-row" type="button" id="midiAddRow" aria-label="패드 4개 추가" title="패드 4개 추가">+</button>
+        <section id="midiPreset" aria-labelledby="midiPadHeading">
+          <h3 id="midiPadHeading"></h3>
+          <div class="midi-fields">
+            <label>이름 <input id="midiName" maxlength="40" size="12"></label>
+            <label>단축키 <input id="midiShortcut" class="midi-shortcut" readonly placeholder="키 누르기" title="영문 또는 숫자 키를 누르세요. 삭제는 Backspace 또는 Delete."></label>
+          </div>
+          <div class="midi-color-picker">
+            <button class="btn midi-color-trigger" id="midiColorTrigger" type="button" aria-controls="midiColor" aria-expanded="false">
+              <span class="midi-color-preview" aria-hidden="true"></span>
+              <span>색상</span>
+            </button>
+            <div class="midi-palette" id="midiColor" role="group" aria-label="패드 색상" hidden></div>
+          </div>
+          <div class="midi-fields">
+            <label>메시지 <select id="midiType">
+              <option value="">지정 안 함</option>
+              <option value="cc">Control Change</option>
+              <option value="program">Program Change</option>
+              <option value="noteOn">Note On</option>
+              <option value="noteOff">Note Off</option>
+            </select></label>
+            <label id="midiChannelLabel">채널 <input id="midiChannel" class="num" type="number" min="1" max="16" value="1" required></label>
+            <label id="midiNumberLabel">번호 <input id="midiNumber" class="num" type="number" min="0" max="127" value="0" required></label>
+            <label id="midiValueLabel">값 <input id="midiValue" class="num" type="number" min="0" max="127" value="127" required></label>
+          </div>
+          <div class="midi-fields">
+            <button class="btn" type="button" id="midiCopyPad">복사</button>
+            <button class="btn" type="button" id="midiPastePad" disabled>붙여넣기</button>
+          </div>
+        </section>
+      </div>
+    </div>
+    <section class="midi-last-output" aria-labelledby="midiLastHeading">
+      <h3 id="midiLastHeading">마지막 MIDI 송신</h3>
+      <p id="midiLastSent" role="status">아직 전송한 메시지가 없습니다.</p>
+    </section>
+  </section>
 </div>
 
 <!-- ───────────────── 라이브러리 ───────────────── -->
@@ -224,6 +280,7 @@
     </div>
     <footer>
       <button class="btn" id="markerDelete" type="button" hidden>삭제</button>
+      <button class="btn" id="markerMidiClear" type="button" hidden>MIDI 연결 해제</button>
       <div class="spacer"></div>
       <button class="btn" id="markerCancel" type="button">취소</button>
       <button class="btn" type="submit">저장</button>
@@ -305,6 +362,7 @@
 
   <script src="vendor/SignalsmithStretch.js"></script>
   <script src="app.js"></script>
+  <script src="midi.js"></script>
   <script src="input.js"></script>
   <script src="recording.js"></script>
 </body>
