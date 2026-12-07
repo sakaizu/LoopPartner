@@ -125,6 +125,16 @@ body{
 .marker-flag span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .track-marker.flip .marker-flag{left:auto;right:0;flex-direction:row-reverse;padding:0 2px 0 6px}
 .marker-flag:hover{background:#534531}
+.marker-flag.midi-bound{max-width:230px}
+.marker-flag.midi-drop-hover{
+  background:#765009;
+  outline:1px solid var(--accent);
+  animation:marker-midi-pulse .55s ease-in-out infinite alternate;
+}
+@keyframes marker-midi-pulse{
+  to{background:#ae791b;box-shadow:0 0 8px var(--accent)}
+}
+@media (prefers-reduced-motion:reduce){.marker-flag.midi-drop-hover{animation:none}}
 .track-marker.dragging{z-index:1}
 .track-marker.dragging .marker-flag{cursor:grabbing}
 .wavepanel.dragover{border-color:var(--accent)}

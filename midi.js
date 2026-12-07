@@ -30,7 +30,8 @@
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const flashes = new WeakMap();
   const preferenceStore = window.loopPartnerMidi;
-  const emptyPad = (color) => ({ name: '', color, shortcut: '', message: null });
+  const newPadId = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), (value) => value.toString(16).padStart(8, '0')).join('');
+  const emptyPad = (color) => ({ id: newPadId(), name: '', color, shortcut: '', message: null });
   let presets = [{ name: '프리셋 1', pads: newPads(INITIAL_PADS) }];
   let activePreset = 0;
   let selectedPad = 0;
@@ -74,6 +75,7 @@
   function readPad(pad, legacy = false) {
     if (!pad || typeof pad !== 'object') return null;
     return {
+      id: typeof pad.id === 'string' && /^[a-f0-9]{32}$/.test(pad.id) ? pad.id : newPadId(),
       name: typeof pad.name === 'string' ? pad.name.slice(0, 40) : '',
       color: nearestColor(pad.color),
       shortcut: typeof pad.shortcut === 'string' && /^(Shift\+)?[A-Z0-9]$/.test(pad.shortcut)
@@ -125,15 +127,15 @@
     catch { /* Preferences still work until reload. */ }
   }
 
-  function triggerPad(index) {
-    const button = grid.querySelectorAll('.midi-pad-select')[index];
-    flashes.get(button)?.cancel();
-    flashes.set(button, button.animate([
-      { filter: 'brightness(1.32)', transform: reducedMotion.matches ? 'none' : 'scale(.97)' },
-      { filter: 'brightness(1)', transform: 'none' },
-    ], { duration: 220, easing: 'ease-out' }));
-
-    const preset = presets[activePreset];
+  function triggerPad(index, preset = presets[activePreset]) {
+    if (preset === presets[activePreset] && !panel.hidden) {
+      const button = grid.querySelectorAll('.midi-pad-select')[index];
+      flashes.get(button)?.cancel();
+      flashes.set(button, button.animate([
+        { filter: 'brightness(1.32)', transform: reducedMotion.matches ? 'none' : 'scale(.97)' },
+        { filter: 'brightness(1)', transform: 'none' },
+      ], { duration: 220, easing: 'ease-out' }));
+    }
     const { name, message } = preset.pads[index];
     if (!message) return;
     const output = access?.outputs.get(outputId);
@@ -217,6 +219,7 @@
           savePreferences();
           renderTabs().focus();
         }
+        refreshMarkerMidiLabels();
       };
       return item;
     });
@@ -302,7 +305,7 @@
       clearDrag();
       drag = { type, index, source: target };
       target.classList.add('dragging');
-      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.effectAllowed = type === 'pad' ? 'linkMove' : 'move';
       event.dataTransfer.setData('application/x-looppartner-midi-drag', type);
     };
     handle.ondragend = clearDrag;
@@ -335,6 +338,7 @@
     savePreferences();
     renderPads();
     $('midiPadHeading').textContent = `패드 ${padLetter(selectedPad)} 설정`;
+    refreshMarkerMidiLabels();
   }
 
   function swapPads(from, to) {
@@ -393,6 +397,7 @@
     Object.assign(pad, changes);
     savePreferences();
     paintPad(grid.querySelectorAll('.midi-pad')[selectedPad], pad, selectedPad);
+    if ('name' in changes) refreshMarkerMidiLabels();
   }
 
   function syncPalette(color) {
@@ -558,7 +563,8 @@
     palette.append(swatch);
   }
   $('midiCopyPad').onclick = () => {
-    clipboard = structuredClone(presets[activePreset].pads[selectedPad]);
+    const { name, color, shortcut, message } = presets[activePreset].pads[selectedPad];
+    clipboard = structuredClone({ name, color, shortcut, message });
     paste.disabled = false;
     toast('패드 설정을 복사했습니다.');
   };
@@ -586,4 +592,31 @@
     window.loopPartnerWindow?.setMidiPanelOpen(open);
   };
   window.loopPartnerWindow?.setMidiPanelOpen(false);
+
+  function findPad(id) {
+    for (const preset of presets) {
+      const index = preset.pads.findIndex((pad) => pad.id === id);
+      if (index >= 0) return { preset, index };
+    }
+    return null;
+  }
+
+  window.loopPartnerMidiPads = {
+    draggedPad() {
+      if (drag?.type !== 'pad') return null;
+      const pad = presets[activePreset].pads[drag.index];
+      return { id: pad.id, name: pad.name || `패드 ${padLetter(drag.index)}` };
+    },
+    name(id) {
+      const match = findPad(id);
+      if (!match) return null;
+      const { preset, index } = match;
+      return preset.pads[index].name || `패드 ${padLetter(index)}`;
+    },
+    trigger(id) {
+      const match = findPad(id);
+      if (match) triggerPad(match.index, match.preset);
+    },
+  };
+  refreshMarkerMidiLabels();
 })();

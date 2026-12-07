@@ -302,6 +302,7 @@ async function loadFile(file, opts = {}) {
   practiceName.disabled = true;
   markerDialog.close();
   markerDrag = null;
+  markerMidiTime = null;
   markerTrack.hidden = addMarkerButton.disabled = true;
   state.markers = [];
   renderMarkers();
@@ -945,12 +946,34 @@ const markerDialog = $('markerDialog');
 const markerName = $('markerName');
 let markerDraft = null;
 let markerDrag = null;
+let markerMidiTime = null;
+let markerMidiIncludeStart = true;
+
+function resetMarkerMidiPosition(time) {
+  markerMidiTime = time;
+  markerMidiIncludeStart = true;
+}
+
+function advanceMarkerMidi(time) {
+  if (audio.seeking || !Number.isFinite(time)) return;
+  if (markerMidiTime === null) resetMarkerMidiPosition(time);
+  if (time < markerMidiTime) return;
+  if (markerMidiIncludeStart || time > markerMidiTime) {
+    const passed = state.markers.filter((marker) => marker.midiPad && marker.time <= time &&
+      (marker.time > markerMidiTime || (markerMidiIncludeStart && marker.time === markerMidiTime)));
+    passed.sort((a, b) => a.time - b.time);
+    for (const marker of passed) window.loopPartnerMidiPads?.trigger(marker.midiPad.id);
+  }
+  markerMidiTime = time;
+  markerMidiIncludeStart = false;
+}
 
 function openMarkerEditor(time, marker = null) {
   if (addMarkerButton.disabled) return;
-  markerDraft = { time, marker };
+  markerDraft = { time, marker, unlinkMidi: false };
   $('markerTitle').textContent = marker ? '마커 이름 변경' : '마커 추가';
   $('markerDelete').hidden = !marker;
+  $('markerMidiClear').hidden = !marker?.midiPad;
   markerName.setCustomValidity('');
   markerName.value = marker?.name ?? '마커 ' + (state.markers.length + 1);
   markerDialog.showModal();
@@ -974,9 +997,11 @@ $('markerForm').onsubmit = (e) => {
     markerName.reportValidity();
     return;
   }
-  const { time, marker } = markerDraft;
-  if (marker) marker.name = name;
-  else state.markers.push({ time, name });
+  const { time, marker, unlinkMidi } = markerDraft;
+  if (marker) {
+    marker.name = name;
+    if (unlinkMidi) delete marker.midiPad;
+  } else state.markers.push({ time, name });
   markerDialog.close();
   renderMarkers();
   persist();
@@ -987,6 +1012,14 @@ $('markerDelete').onclick = () => {
   renderMarkers();
   persist();
 };
+$('markerMidiClear').onclick = () => {
+  markerDraft.unlinkMidi = true;
+  $('markerMidiClear').hidden = true;
+  markerName.focus();
+};
+document.addEventListener('dragend', () => {
+  markerLabels.querySelector('.midi-drop-hover')?.classList.remove('midi-drop-hover');
+});
 
 function positionMarkers() {
   const width = W();
@@ -996,9 +1029,25 @@ function positionMarkers() {
     const x = timeToX(time);
     el.hidden = x < 0 || x > width;
     el.style.left = Math.min(x, width - 1) + 'px';
-    el.classList.toggle('flip', x > width - 145 && x > width / 2);
+    el.classList.toggle('flip', x > width - (marker.midiPad ? 230 : 145) && x > width / 2);
     el.classList.toggle('dragging', markerDrag?.marker === marker && markerDrag.moved);
   });
+}
+
+function describeMarker(flag, marker) {
+  let name = marker.name;
+  if (marker.midiPad) {
+    const padName = window.loopPartnerMidiPads?.name(marker.midiPad.id);
+    name += padName ? ` · ${padName}` : ` · ${marker.midiPad.name} (연결 없음)`;
+  }
+  if (flag.firstElementChild.textContent !== name) flag.firstElementChild.textContent = name;
+  flag.title = `${name} · ${fmt(marker.time)} (더블클릭하여 이름 변경)`;
+  flag.classList.toggle('midi-bound', Boolean(marker.midiPad));
+}
+
+function refreshMarkerMidiLabels() {
+  state.markers.forEach((marker, index) => describeMarker(markerLabels.children[index].firstElementChild, marker));
+  positionMarkers();
 }
 
 function renderMarkers() {
@@ -1007,15 +1056,31 @@ function renderMarkers() {
     el.className = 'track-marker';
     const flag = document.createElement('span');
     flag.className = 'marker-flag';
-    const label = document.createElement('span');
-    label.textContent = marker.name;
-    const describe = () => {
-      flag.title = `${marker.name} · ${fmt(marker.time)} (더블클릭하여 이름 변경)`;
-    };
-    describe();
-    flag.append(label);
+    flag.append(document.createElement('span'));
+    describeMarker(flag, marker);
     el.append(flag);
     flag.ondblclick = () => openMarkerEditor(marker.time, marker);
+    flag.ondragover = (e) => {
+      if (!window.loopPartnerMidiPads?.draggedPad()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'link';
+      flag.classList.add('midi-drop-hover');
+    };
+    flag.ondragleave = (e) => {
+      if (!flag.contains(e.relatedTarget)) flag.classList.remove('midi-drop-hover');
+    };
+    flag.ondrop = (e) => {
+      flag.classList.remove('midi-drop-hover');
+      const midiPad = window.loopPartnerMidiPads?.draggedPad();
+      if (!midiPad) return;
+      e.preventDefault();
+      e.stopPropagation();
+      marker.midiPad = midiPad;
+      describeMarker(flag, marker);
+      positionMarkers();
+      persist();
+    };
 
     flag.onpointerdown = (e) => {
       if (e.button !== 0 || e.altKey || markerDrag) return;
@@ -1036,7 +1101,7 @@ function renderMarkers() {
       markerDrag = null;
       if (e.type === 'pointerup' && time !== marker.time) {
         marker.time = time;
-        describe();
+        describeMarker(flag, marker);
         persist();
       }
       positionMarkers();
@@ -1149,7 +1214,11 @@ wavePanel.addEventListener('pointercancel', () => {
 
 /* ── 드래그 앤 드롭으로 파일 열기 ── */
 ['dragenter', 'dragover'].forEach((ev) =>
-  wavePanel.addEventListener(ev, (e) => { e.preventDefault(); wavePanel.classList.add('dragover'); }));
+  wavePanel.addEventListener(ev, (e) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    wavePanel.classList.add('dragover');
+  }));
 ['dragleave', 'drop'].forEach((ev) =>
   wavePanel.addEventListener(ev, () => wavePanel.classList.remove('dragover')));
 wavePanel.addEventListener('drop', (e) => {
@@ -1305,16 +1374,26 @@ $('volRange').oninput = (e) => {
 };
 audio.volume = 0.8;
 
-audio.addEventListener('play',  () => { resumeTransposeContext(); $('btnPlay').textContent = '❚❚'; });
+audio.addEventListener('play', () => {
+  if (markerMidiTime === null) resetMarkerMidiPosition(audio.currentTime);
+  resumeTransposeContext();
+  $('btnPlay').textContent = '❚❚';
+});
 audio.addEventListener('pause', () => { $('btnPlay').textContent = '▶'; });
+audio.addEventListener('seeking', () => resetMarkerMidiPosition(audio.currentTime));
+audio.addEventListener('ended', () => advanceMarkerMidi(audio.currentTime));
 
 /* ── 재생 루프 감시 ── */
 function tick() {
   if (state.duration) {
     const lp = state.loops[state.active];
     const recording = window.updateRecordingTransport?.();
-    if (state.loopEnabled && lp && !audio.paused && audio.currentTime >= lp.end - (recording ? 0 : 0.015)) {
+    const time = audio.currentTime;
+    const wrapping = state.loopEnabled && lp && !audio.paused && time >= lp.end - (recording ? 0 : 0.015);
+    if (!audio.paused) advanceMarkerMidi(wrapping ? lp.end : time);
+    if (wrapping) {
       audio.currentTime = lp.start;
+      resetMarkerMidiPosition(lp.start);
     }
     // 확대 상태에서 재생헤드가 화면을 벗어나면 따라간다
     if (!audio.paused && !state.pan && !state.drag && !markerDrag && !markerDialog.open &&
@@ -1344,7 +1423,7 @@ function loopData() {
     savedAt: new Date().toISOString(),
     ...(state.midiCues && { midiCues: state.midiCues }),
     activeLoopSet: state.activeLoopSet,
-    markers: state.markers.map(({ time, name }) => ({ time, name })),
+    markers: state.markers.map(({ time, name, midiPad }) => ({ time, name, ...(midiPad && { midiPad }) })),
     loopSets: state.loopSets.map((set) => ({
       name: set.name,
       loops: set.loops.map((lp, i) => (lp ? {
@@ -1384,7 +1463,12 @@ function applyLoopData(data) {
   markerDrag = null;
   state.markers = (Array.isArray(data.markers) ? data.markers : []).flatMap((marker) => {
     if (!Number.isFinite(marker?.time) || typeof marker.name !== 'string' || !marker.name.trim()) return [];
-    return [{ time: clamp(marker.time, 0, state.duration), name: marker.name.trim().slice(0, 200) }];
+    const restored = { time: clamp(marker.time, 0, state.duration), name: marker.name.trim().slice(0, 200) };
+    const { midiPad } = marker;
+    if (typeof midiPad?.id === 'string' && /^[a-f0-9]{32}$/.test(midiPad.id) && typeof midiPad.name === 'string') {
+      restored.midiPad = { id: midiPad.id, name: midiPad.name.slice(0, 40) };
+    }
+    return [restored];
   });
   renderMarkers();
   if (data.rate) {
