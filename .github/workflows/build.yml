@@ -23,14 +23,14 @@ jobs:
             runner: windows-2022
             artifact: dist/*-Setup.exe
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run build:${{ matrix.platform }} -- --publish never
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: LoopPartner-${{ matrix.platform }}
           path: ${{ matrix.artifact }}
