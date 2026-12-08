@@ -19,6 +19,8 @@ npm start       # LoopPartner 창이 열립니다
 | Windows | `npm run build:win` | `dist/LoopPartner-<버전>-x64-Setup.exe` (64비트 Windows 설치 프로그램) |
 
 GitHub Actions의 **Desktop builds** 워크플로에서는 두 운영체제에서 각각 빌드하고, 설치 파일을 실행 결과의 아티팩트에 올립니다.
+릴리즈를 만들려면 `npm version patch` 등으로 `package.json`과 `package-lock.json`의 버전을 올린 뒤, 해당 커밋과 `v<버전>` 태그를 GitHub에 푸시하세요.
+태그 푸시로 시작한 빌드가 두 운영체제에서 모두 성공하면 GitHub Releases에 Universal DMG와 Windows x64 설치 파일이 함께 공개됩니다.
 
 빌드한 앱을 이 Mac 의 `/Applications` 에 바로 설치(덮어쓰기)하려면:
 
