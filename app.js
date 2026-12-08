@@ -1798,7 +1798,7 @@ $('libFolder').onclick = async () => {
   });
 };
 
-$('libFinder').onclick = async () => {
+$('libOpenFolder').onclick = async () => {
   if (!await ensureServer()) return;
   try {
     await libraryFetch('/api/library/open', { method: 'POST' });

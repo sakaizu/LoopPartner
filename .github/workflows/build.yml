@@ -1,0 +1,37 @@
+name: Desktop builds
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: mac
+            runner: macos-15
+            artifact: dist/*.dmg
+          - platform: win
+            runner: windows-2022
+            artifact: dist/*-Setup.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:${{ matrix.platform }} -- --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LoopPartner-${{ matrix.platform }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error

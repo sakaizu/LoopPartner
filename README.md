@@ -10,13 +10,15 @@ npm install     # 처음 한 번만
 npm start       # LoopPartner 창이 열립니다
 ```
 
-배포용 macOS 앱을 만들려면:
+`npm ci`로 의존성을 설치한 뒤 각 운영체제에서 배포용 앱을 빌드합니다.
+`npm run build`는 현재 운영체제용 패키지를 만듭니다.
 
-```bash
-npm run build   # → dist/LoopPartner-<버전>-universal.dmg
-```
+| 빌드 환경 | 명령 | 결과물 |
+|---|---|---|
+| macOS | `npm run build:mac` | `dist/LoopPartner-<버전>-universal.dmg` (Apple Silicon · Intel) |
+| Windows | `npm run build:win` | `dist/LoopPartner-<버전>-x64-Setup.exe` (64비트 Windows 설치 프로그램) |
 
-Apple Silicon · Intel 양쪽에서 도는 Universal 바이너리가 만들어집니다.
+GitHub Actions의 **Desktop builds** 워크플로에서는 두 운영체제에서 각각 빌드하고, 설치 파일을 실행 결과의 아티팩트에 올립니다.
 
 빌드한 앱을 이 Mac 의 `/Applications` 에 바로 설치(덮어쓰기)하려면:
 
@@ -67,6 +69,8 @@ macOS에서 [yt-dlp](https://github.com/yt-dlp/yt-dlp), Deno, FFmpeg(`ffprobe` �
 ```bash
 brew install yt-dlp deno ffmpeg
 ```
+
+Windows에서는 `yt-dlp.exe`, `deno.exe`, `ffmpeg.exe`, `ffprobe.exe`가 있는 폴더를 `PATH`에 추가한 뒤 LoopPartner를 다시 실행하세요.
 
 앱 또는 로컬 서버 화면에서 **📂 가져오기 → YouTube 링크**를 선택한 뒤 영상 또는 공개 재생목록 링크를 입력하고 **다운로드**를 누르세요.
 AAC 음원(`.m4a`)은 YouTube 영상 제목으로 `PracticeFiles/`에 저장됩니다.
@@ -185,7 +189,7 @@ PracticeFiles/
 - 한 번 저장한 프로젝트는 이후 **루프를 고칠 때마다 자동 저장**됩니다 (저장 버튼이 주황색이면 미저장 상태).
 - 연습 이름은 메인 화면 상단에서 수정한 뒤 **저장**하거나, 라이브러리 항목의 **이름 변경**으로 수정할 수 있습니다.
 - 라이브러리 창의 **폴더 변경**에서 새 저장 폴더의 절대 경로를 입력할 수 있습니다. 새 폴더에 있는 연습이 목록에 표시되며, 이전 폴더의 연습 파일은 그 위치에 그대로 남습니다. 재시작해도 선택한 폴더를 사용합니다.
-- macOS에서는 라이브러리 창의 **Finder에서 열기**로 현재 저장 폴더를 열 수 있습니다.
+- 라이브러리 창의 **폴더 열기**로 현재 저장 폴더를 열 수 있습니다. macOS에서는 Finder, Windows에서는 파일 탐색기가 열립니다.
 - 같은 음원을 다시 임포트하면 (파일명 + 크기로 판별) 라이브러리에 있던 루프를 자동으로 불러옵니다.
 - 라이브러리 항목의 **삭제** 는 `PracticeFiles/<폴더>` 를 음원까지 통째로 지웁니다.
 - 폴더를 통째로 복사하면 다른 컴퓨터로 연습 세트를 옮길 수 있습니다.
@@ -244,7 +248,7 @@ PracticeFiles/
 `POST /api/projects/:id/practice-time` (세션별 누적 연습 시간 기록) ·
 `POST /api/import/youtube` (로컬 접속 전용, JSON 필드 `url`, 선택 필드 `name`) ·
 `PUT /api/library` (로컬 접속 전용, JSON 필드 `dir`) ·
-`POST /api/library/open` (macOS 로컬 접속 전용)
+`POST /api/library/open` (macOS · Windows 로컬 접속 전용)
 
 재생은 `<audio>` 엘리먼트(`preservesPitch`로 음정 유지 속도 조절), 파형은 Web Audio의
 `decodeAudioData`로 뽑은 피크를 캔버스 2장(파형 / 재생헤드)에 나눠 그립니다.

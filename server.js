@@ -16,7 +16,7 @@ const http = require('http');
 const fs   = require('fs');
 const fsp  = fs.promises;
 const path = require('path');
-const { execFile, execFileSync } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
 const { randomUUID } = require('crypto');
 const { promisify } = require('util');
 const { version: appVersion, feedbackEndpoint } = require('./package.json');
@@ -96,6 +96,9 @@ function projectDir(id) {
 }
 
 function uniqueId(base) {
+  if (process.platform === 'win32' && /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])$/i.test(base)) {
+    base += '-2';
+  }
   let id = base, i = 2;
   while (fs.existsSync(path.join(LIB, id))) id = `${base}-${i++}`;
   return id;
@@ -192,10 +195,10 @@ function youtubeSource(value) {
   return VIDEO_ID.test(id || '') ? { videoId: id } : null;
 }
 
-const importEnv = {
+const importEnv = process.platform === 'darwin' ? {
   ...process.env,
   PATH: [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(path.delimiter),
-};
+} : process.env;
 function isLocalRequest(req) {
   const host = req.headers.host;
   const localPeer = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
@@ -276,18 +279,31 @@ async function selectLibrary(req, res) {
   }
 }
 
-async function openLibraryInFinder(req, res) {
+async function openLibraryFolder(req, res) {
   if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' });
-  if (!isLocalRequest(req)) return json(res, 403, { error: '이 컴퓨터에서만 Finder를 열 수 있습니다.' });
-  if (process.platform !== 'darwin') return json(res, 501, { error: 'Finder에서 열기는 macOS에서 사용할 수 있습니다.' });
+  if (!isLocalRequest(req)) return json(res, 403, { error: '이 컴퓨터에서만 저장 폴더를 열 수 있습니다.' });
+  const platform = process.platform;
+  if (platform !== 'darwin' && platform !== 'win32') {
+    return json(res, 501, { error: '저장 폴더 열기는 macOS와 Windows에서 사용할 수 있습니다.' });
+  }
   if (req.headers['x-looppartner-library'] !== encodeURIComponent(LIB)) {
     return json(res, 409, { error: '저장 폴더가 바뀌었습니다. 라이브러리를 다시 열어 주세요.' });
   }
   try {
-    await run('/usr/bin/open', ['-a', 'Finder', LIB], { timeout: 5000 });
+    if (platform === 'win32') {
+      await fsp.access(LIB);
+      await new Promise((resolve, reject) => {
+        const explorer = spawn('explorer.exe', [LIB], { stdio: 'ignore', detached: true });
+        explorer.once('error', reject);
+        explorer.once('spawn', resolve);
+        explorer.unref();
+      });
+    } else {
+      await run('/usr/bin/open', ['-a', 'Finder', LIB], { timeout: 5000 });
+    }
     return json(res, 200, { ok: true });
   } catch {
-    return json(res, 502, { error: 'Finder에서 저장 폴더를 열지 못했습니다.' });
+    return json(res, 502, { error: '저장 폴더를 열지 못했습니다.' });
   }
 }
 
@@ -659,7 +675,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/feedback') {
       await submitFeedback(req, res);
     } else if (u.pathname === '/api/library/open') {
-      await openLibraryInFinder(req, res);
+      await openLibraryFolder(req, res);
     } else if (u.pathname === '/api/library') {
       await selectLibrary(req, res);
     } else if (u.pathname === '/api/import/youtube' || u.pathname.startsWith('/api/projects')) {
