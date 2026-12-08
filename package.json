@@ -50,6 +50,8 @@
       "main.js",
       "preload.js",
       "server.js",
+      "youtube-tools.js",
+      "scripts/install-homebrew.command",
       "index.html",
       "app.js",
       "input.js",

@@ -20,6 +20,7 @@ const { execFile, execFileSync, spawn } = require('child_process');
 const { randomUUID } = require('crypto');
 const { promisify } = require('util');
 const { version: appVersion, feedbackEndpoint } = require('./package.json');
+const { youtubeToolEnv } = require('./youtube-tools');
 const run = promisify(execFile);
 
 const ROOT = __dirname;                            // index.html 이 있는 폴더
@@ -195,10 +196,6 @@ function youtubeSource(value) {
   return VIDEO_ID.test(id || '') ? { videoId: id } : null;
 }
 
-const importEnv = process.platform === 'darwin' ? {
-  ...process.env,
-  PATH: [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(path.delimiter),
-} : process.env;
 function isLocalRequest(req) {
   const host = req.headers.host;
   const localPeer = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
@@ -311,7 +308,7 @@ let importingYouTube = false;
 
 async function saveYouTubeTrack(videoId, namePrefix, playlist, signal) {
   return createProject(async (dir) => {
-    const options = { cwd: dir, env: importEnv, signal, timeout: 5 * 60 * 1000 };
+    const options = { cwd: dir, env: youtubeToolEnv(), signal, timeout: 5 * 60 * 1000 };
     const { stdout } = await run('yt-dlp', [
       '--ignore-config', '--no-playlist', '--no-progress', '--no-simulate', '--abort-on-unavailable-fragments',
       '--match-filter', '!is_live & !is_upcoming',
@@ -389,7 +386,7 @@ async function importYouTube(req, res) {
     const { stdout } = await run('yt-dlp', [
       '--ignore-config', '--flat-playlist', '--simulate', '--yes-playlist', '--print', '%(id)s',
       '--', source.playlist,
-    ], { env: importEnv, signal, timeout: 60_000 });
+    ], { env: youtubeToolEnv(), signal, timeout: 60_000 });
     const tracks = stdout.split(/\r?\n/).map((id) => id.trim()).filter(Boolean);
     if (!tracks.length) return json(res, 422, { error: '재생목록에서 가져올 곡을 찾지 못했습니다.' });
 

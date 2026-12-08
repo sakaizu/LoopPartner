@@ -323,10 +323,12 @@
       <label for="youtubeUrl">YouTube 영상 또는 재생목록 링크</label>
       <input id="youtubeUrl" type="url" placeholder="https://www.youtube.com/watch?v=…" required autofocus>
       <div id="youtubeStatus" role="status"></div>
+      <div id="youtubeToolsStatus" role="status" hidden></div>
     </div>
     <footer>
       <div class="spacer"></div>
       <button class="btn" id="youtubeClose" type="button">닫기</button>
+      <button class="btn" id="youtubeInstallTools" type="button" hidden>도구 설치</button>
       <button class="btn" id="youtubeSubmit" type="submit">다운로드</button>
     </footer>
   </form>

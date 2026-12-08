@@ -66,13 +66,22 @@ PORT=4179 node server.js   # 포트가 겹칠 때
 
 ## YouTube 음원 가져오기
 
-macOS에서 [yt-dlp](https://github.com/yt-dlp/yt-dlp), Deno, FFmpeg(`ffprobe` 포함)를 설치하세요.
+macOS와 Windows 데스크톱 앱은 실행할 때 [yt-dlp](https://github.com/yt-dlp/yt-dlp), Deno, FFmpeg(`ffprobe` 포함)를 확인합니다. 누락된 도구가 있으면 **가져오기 → YouTube 링크 → 도구 설치**를 누르세요. 도구가 준비되면 앱을 다시 시작하지 않고 가져올 수 있습니다.
+
+macOS에서는 Homebrew로 도구를 설치합니다. Homebrew가 없다면 앱이 터미널에서 공식 설치 프로그램을 열며, 터미널에 표시되는 안내를 따라야 합니다. 직접 설치하려면 다음 명령을 실행하세요.
 
 ```bash
 brew install yt-dlp deno ffmpeg
 ```
 
-Windows에서는 `yt-dlp.exe`, `deno.exe`, `ffmpeg.exe`, `ffprobe.exe`가 있는 폴더를 `PATH`에 추가한 뒤 LoopPartner를 다시 실행하세요.
+Windows 설치 프로그램은 필요한 경우 WinGet으로 yt-dlp, Deno, FFmpeg(`ffprobe` 포함)를 현재 사용자 계정에 설치합니다. 이 단계에는 인터넷 연결과 Windows 앱 설치 관리자(App Installer)가 필요합니다.
+자동 설치에 실패했거나 `npm start`로 실행한다면 PowerShell에서 아래 명령으로 설치한 뒤 LoopPartner를 다시 실행하세요.
+
+```powershell
+winget install --id yt-dlp.yt-dlp --exact --source winget --scope user
+winget install --id DenoLand.Deno --exact --source winget --scope user
+winget install --id Gyan.FFmpeg --exact --source winget --scope user
+```
 
 앱 또는 로컬 서버 화면에서 **📂 가져오기 → YouTube 링크**를 선택한 뒤 영상 또는 공개 재생목록 링크를 입력하고 **다운로드**를 누르세요.
 AAC 음원(`.m4a`)은 YouTube 영상 제목으로 `PracticeFiles/`에 저장됩니다.
