@@ -87,7 +87,25 @@ async function installYouTubeTools() {
   if (process.platform === 'darwin') {
     if (before.needsHomebrew) await openHomebrewInstaller();
     const packages = [...new Set(before.missing.map((tool) => tool === 'ffprobe' ? 'ffmpeg' : tool))];
-    await run('brew', ['install', ...packages], installOptions).catch(() => {});
+    let brewError = '';
+    await run('brew', ['install', ...packages], installOptions).catch((error) => {
+      brewError = String(error.stderr || error.message || '');
+    });
+    // 설치는 됐지만 bin 에 같은 이름의 파일(예전 수동 설치 링크 등)이 있으면 링크가 실패한다.
+    const linked = await checkYouTubeTools();
+    if (linked.missing.length) {
+      const unlinked = [...new Set(linked.missing.map((tool) => tool === 'ffprobe' ? 'ffmpeg' : tool))];
+      await run('brew', ['link', '--overwrite', ...unlinked], installOptions).catch((error) => {
+        brewError ||= String(error.stderr || error.message || '');
+      });
+    }
+    const after = await checkYouTubeTools();
+    if (after.missing.length) {
+      const detail = brewError.trim().split('\n').slice(-2).join(' ').slice(0, 200);
+      return { ...after, error: 'Homebrew 설치 후에도 다음 도구를 실행할 수 없습니다. 인터넷 연결과 설치 상태를 확인해 주세요.' +
+        (detail ? ` (${detail})` : '') };
+    }
+    return after;
   } else {
     const packages = new Set(before.missing.map((tool) => windowsPackages[tool]));
     const winget = process.env.LOCALAPPDATA
