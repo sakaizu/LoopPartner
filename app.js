@@ -1021,6 +1021,36 @@ $('markerMidiClear').onclick = () => {
 };
 document.addEventListener('dragend', () => {
   markerLabels.querySelector('.midi-drop-hover')?.classList.remove('midi-drop-hover');
+  midiDropPreview.hidden = true;
+});
+
+/* MIDI 패드를 트랙에 놓으면 그 위치에 마커를 만들고 패드를 연결한다.
+   (기존 마커 깃발 위에 놓으면 깃발의 drop 처리기가 먼저 받아 그 마커에 연결한다) */
+const midiDropPreview = $('midiDropPreview');
+function midiDropTime(e) {
+  return xToTime(clamp(panelX(e), 0, W()));
+}
+wavePanel.addEventListener('dragover', (e) => {
+  if (addMarkerButton.disabled || !window.loopPartnerMidiPads?.draggedPad()) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'link';
+  midiDropPreview.hidden = false;
+  midiDropPreview.style.left = timeToX(midiDropTime(e)) + 'px';
+});
+wavePanel.addEventListener('dragleave', (e) => {
+  if (!wavePanel.contains(e.relatedTarget)) midiDropPreview.hidden = true;
+});
+wavePanel.addEventListener('drop', (e) => {
+  midiDropPreview.hidden = true;
+  if (addMarkerButton.disabled) return;
+  const midiPad = window.loopPartnerMidiPads?.draggedPad();
+  if (!midiPad) return;
+  e.preventDefault();
+  const name = `M - ${midiPad.name}`;
+  state.markers.push({ time: midiDropTime(e), name, midiPad });
+  renderMarkers();
+  persist();
+  toast(`${name} 마커를 추가했습니다`);
 });
 
 function positionMarkers() {
@@ -1040,7 +1070,9 @@ function describeMarker(flag, marker) {
   let name = marker.name;
   if (marker.midiPad) {
     const padName = window.loopPartnerMidiPads?.name(marker.midiPad.id);
-    name += padName ? ` · ${padName}` : ` · ${marker.midiPad.name} (연결 없음)`;
+    if (!padName) name += ` · ${marker.midiPad.name} (연결 없음)`;
+    // 마커 이름에 패드 이름이 이미 들어 있으면 (예: "M - Scene01") 다시 붙이지 않는다
+    else if (name !== padName && name !== `M - ${padName}`) name += ` · ${padName}`;
   }
   if (flag.firstElementChild.textContent !== name) flag.firstElementChild.textContent = name;
   flag.title = `${name} · ${fmt(marker.time)} (더블클릭하여 이름 변경)`;
@@ -1639,6 +1671,7 @@ async function checkServer() {
 function updateServerUI() {
   const el = $('srvStatus');
   el.classList.toggle('off', !state.serverOk);
+  el.hidden = state.serverOk;
   if (state.serverOk) {
     el.textContent = '● 저장 가능';
     el.title = '라이브러리에 저장할 수 있습니다';

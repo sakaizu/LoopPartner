@@ -3,6 +3,7 @@
   const COLUMNS = 4;
   const INITIAL_PADS = 8;
   const MAX_PADS = 20;
+  const MAX_MESSAGES = 5;
   const PALETTE = [
     ['로즈', '#ef718c'], ['코랄', '#f48b78'], ['피치', '#f9ad77'], ['골드', '#edbd59'], ['레몬', '#e4d977'],
     ['라임', '#b5d46b'], ['새싹', '#8fce82'], ['세이지', '#a4bd97'], ['민트', '#85d6b5'], ['아쿠아', '#6acabd'],
@@ -29,11 +30,15 @@
   const colorTrigger = $('midiColorTrigger');
   const paste = $('midiPastePad');
   const lastSent = $('midiLastSent');
+  const statusLight = $('midiStatus');
+  const statusText = $('midiStatusText');
+  const messageList = $('midiMessages');
+  const messageAdd = $('midiAddMessage');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const flashes = new WeakMap();
   const preferenceStore = window.loopPartnerMidi;
   const newPadId = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), (value) => value.toString(16).padStart(8, '0')).join('');
-  const emptyPad = (color) => ({ id: newPadId(), name: '', color, shortcut: '', message: null });
+  const emptyPad = (color) => ({ id: newPadId(), name: '', color, shortcut: '', messages: [] });
   let presets = [{ name: '프리셋 1', pads: newPads(INITIAL_PADS) }];
   let activePreset = 0;
   let selectedPad = 0;
@@ -82,8 +87,12 @@
       color: nearestColor(pad.color),
       shortcut: typeof pad.shortcut === 'string' && /^(Shift\+)?[A-Z0-9]$/.test(pad.shortcut)
         && !reservedKeys.test(pad.shortcut) ? pad.shortcut : '',
-      message: readMessage(legacy ? pad : pad.message),
+      messages: readMessages(legacy ? [pad] : Array.isArray(pad.messages) ? pad.messages : [pad.message]),
     };
+  }
+
+  function readMessages(items) {
+    return items.map(readMessage).filter(Boolean).slice(0, MAX_MESSAGES);
   }
 
   function readPads(items, legacy = false) {
@@ -129,31 +138,37 @@
     catch { /* Preferences still work until reload. */ }
   }
 
-  function triggerPad(index, preset = presets[activePreset]) {
+  // manual: 사용자가 직접 누른 경우만 알림을 띄운다 (마커 자동 실행 중에는 표시등만 바뀐다)
+  function triggerPad(index, preset = presets[activePreset], manual = true) {
     if (preset === presets[activePreset] && !panel.hidden) {
       const button = grid.querySelectorAll('.midi-pad-select')[index];
       flashes.get(button)?.cancel();
+      // 끝 키프레임을 생략해 선택/비선택 상태의 밝기로 자연스럽게 돌아간다.
       flashes.set(button, button.animate([
-        { filter: 'brightness(1.32)', transform: reducedMotion.matches ? 'none' : 'scale(.97)' },
-        { filter: 'brightness(1)', transform: 'none' },
+        { offset: 0, filter: 'brightness(1.4) saturate(1.1)', transform: reducedMotion.matches ? 'none' : 'scale(.97)' },
       ], { duration: 220, easing: 'ease-out' }));
     }
-    const { name, message } = preset.pads[index];
-    if (!message) return;
+    const { name, messages } = preset.pads[index];
+    if (!messages.length) return;
     const output = access?.outputs.get(outputId);
     if (output?.state !== 'connected') {
-      $('midiStatus').textContent = 'MIDI 출력 장치를 연결하고 선택하세요';
+      setStatus(false, 'MIDI 출력 장치를 연결하고 선택하세요');
+      if (manual) toast('MIDI 출력 장치를 연결하고 선택하세요.');
       return;
     }
-    const bytes = [statusBytes.get(message.type) + message.channel - 1, message.number];
-    if (message.type !== 'program') bytes.push(message.value);
     try {
-      output.send(bytes);
+      for (const message of messages) {
+        const bytes = [statusBytes.get(message.type) + message.channel - 1, message.number];
+        if (message.type !== 'program') bytes.push(message.value);
+        output.send(bytes);
+      }
       showOutputStatus();
       const label = name ? `패드 ${padLetter(index)} (${name})` : `패드 ${padLetter(index)}`;
-      lastSent.textContent = `${preset.name} · ${label} · 채널 ${message.channel} · ${describeMessage(message)}`;
+      const sent = messages.map((message) => `채널 ${message.channel} · ${describeMessage(message)}`).join(' / ');
+      lastSent.textContent = `${preset.name} · ${label} · ${sent}`;
     } catch {
-      $('midiStatus').textContent = 'MIDI 신호를 보내지 못했습니다';
+      setStatus(false, 'MIDI 신호를 보내지 못했습니다');
+      if (manual) toast('MIDI 신호를 보내지 못했습니다.');
     }
   }
 
@@ -164,9 +179,19 @@
     return `${noteType} ${number} · 벨로시티 ${value}`;
   }
 
+  function setStatus(ok, label) {
+    statusLight.classList.toggle('on', ok);
+    statusLight.classList.toggle('off', !ok);
+    statusLight.title = label;
+    statusLight.setAttribute('aria-label', label);
+    if (statusText.textContent !== label) statusText.textContent = label;   // 화면 낭독기 알림
+  }
+
   function showOutputStatus() {
     if (!access) return;
-    $('midiStatus').textContent = outputSelect.value ? '출력 준비됨' : '연결된 MIDI 출력 장치 없음';
+    const output = access.outputs.get(outputSelect.value);
+    if (output?.state === 'connected') setStatus(true, `MIDI 출력 연결됨: ${output.name || output.id}`);
+    else setStatus(false, '연결된 MIDI 출력 장치 없음');
   }
 
   function renderOutputs() {
@@ -368,7 +393,7 @@
     const { pads } = presets[activePreset];
     const start = index * COLUMNS;
     const end = start + COLUMNS;
-    if (pads.slice(start, end).some((pad) => pad.name || pad.shortcut || pad.message) &&
+    if (pads.slice(start, end).some((pad) => pad.name || pad.shortcut || pad.messages.length) &&
         !confirm(`${padLetter(start)}–${padLetter(end - 1)} 행과 그 안의 패드를 삭제할까요?`)) return;
     pads.splice(start, COLUMNS);
     const removedSelection = selectedPad >= start && selectedPad < end;
@@ -424,21 +449,83 @@
     setPaletteOpen(false);
     syncPalette(pad?.color);
     shortcutInput.value = pad?.shortcut || '';
-    $('midiType').value = pad?.message?.type || '';
-    $('midiChannel').value = pad?.message?.channel ?? 1;
-    $('midiNumber').value = pad?.message?.number ?? 0;
-    $('midiValue').value = pad?.message?.value ?? 127;
-    updateMessageFields();
+    renderMessages();
     paste.disabled = !clipboard;
   }
 
-  function updateMessageFields() {
-    const type = $('midiType').value;
-    for (const id of ['midiChannel', 'midiNumber', 'midiValue']) {
-      const hidden = !type || (id === 'midiValue' && type === 'program');
-      $(id + 'Label').hidden = hidden;
-      $(id).disabled = hidden;
+  const messageFields = [['channel', '채널', 1, 16, 1], ['number', '번호', 0, 127, 0], ['value', '값', 0, 127, 127]];
+
+  function renderMessages() {
+    const messages = presets[activePreset].pads[selectedPad]?.messages || [];
+    // 추가 버튼은 목록 끝에 두어 마지막 메시지 바로 아래에 붙는다.
+    messageList.replaceChildren(...messages.map(createMessageRow), messageAdd);
+    messageAdd.disabled = messages.length >= MAX_MESSAGES;
+    messageAdd.title = messageAdd.disabled ? `최대 ${MAX_MESSAGES}개 메시지` : '메시지 추가';
+  }
+
+  function createMessageRow(message, index) {
+    const row = document.createElement('div');
+    row.className = 'midi-fields midi-message';
+    row.innerHTML = `
+      <span class="midi-message-index"></span>
+      <select aria-label="메시지 종류">
+        <option value="cc" title="Control Change">CC</option>
+        <option value="program" title="Program Change">Program</option>
+        <option value="noteOn">Note On</option>
+        <option value="noteOff">Note Off</option>
+      </select>
+      ${messageFields.map(([key, label, min, max]) => `
+        <label data-field="${key}">${label} <input class="num" type="number" min="${min}" max="${max}" required></label>`).join('')}
+      <button type="button" class="midi-message-delete" title="메시지 삭제">×</button>`;
+    const [number, type] = row.children;
+    const remove = row.lastElementChild;
+    const inputs = Object.fromEntries(messageFields.map(([key]) => [key, row.querySelector(`[data-field="${key}"] input`)]));
+    number.textContent = index + 1;
+    remove.setAttribute('aria-label', `메시지 ${index + 1} 삭제`);
+    type.value = message.type;
+    for (const [key] of messageFields) inputs[key].value = message[key];
+    const syncFields = () => {
+      inputs.value.closest('label').hidden = type.value === 'program';
+    };
+    syncFields();
+    const current = () => presets[activePreset].pads[selectedPad].messages[index];
+    const save = () => {
+      const next = readMessage({
+        type: type.value,
+        ...Object.fromEntries(messageFields.map(([key]) => [key, inputs[key].valueAsNumber])),
+      });
+      if (!next) return;
+      const messages = [...presets[activePreset].pads[selectedPad].messages];
+      messages[index] = next;
+      updatePad({ messages });
+    };
+    let previousType = type.value;
+    type.onchange = () => {
+      // A partially edited number should not block changing the message type.
+      for (const [key, , , , fallback] of messageFields) {
+        if (!inputs[key].value || !inputs[key].validity.valid) inputs[key].value = current()?.[key] ?? fallback;
+      }
+      // Program Change 는 값을 쓰지 않아 0 으로 저장되므로, 다른 종류로 바꿀 때 기본값으로 되돌린다.
+      if (previousType === 'program' && type.value !== 'program') inputs.value.value = 127;
+      previousType = type.value;
+      syncFields();
+      save();
+    };
+    for (const [key, , , , fallback] of messageFields) {
+      inputs[key].oninput = save;
+      inputs[key].onblur = () => {
+        if (inputs[key].value && inputs[key].validity.valid) return;
+        inputs[key].value = current()?.[key] ?? fallback;
+      };
     }
+    remove.onclick = () => {
+      const messages = presets[activePreset].pads[selectedPad].messages.filter((_, i) => i !== index);
+      updatePad({ messages });
+      renderMessages();
+      const rows = messageList.querySelectorAll('.midi-message-delete');
+      (rows[Math.min(index, rows.length - 1)] || messageAdd).focus();
+    };
+    return row;
   }
 
   function shortcutFor(event) {
@@ -501,19 +588,19 @@
 
   async function connectMidi() {
     if (!navigator.requestMIDIAccess) {
-      $('midiStatus').textContent = '이 환경은 Web MIDI를 지원하지 않습니다';
+      setStatus(false, '이 환경은 Web MIDI를 지원하지 않습니다');
       return;
     }
     if (access || connectButton.disabled) return;
     connectButton.disabled = true;
-    $('midiStatus').textContent = 'MIDI 출력 장치 확인 중…';
+    setStatus(false, 'MIDI 출력 장치 확인 중…');
     try {
       access = await navigator.requestMIDIAccess({ sysex: false });
       access.onstatechange = renderOutputs;
       renderOutputs();
       connectButton.hidden = true;
     } catch {
-      $('midiStatus').textContent = 'MIDI 출력에 접근할 수 없습니다';
+      setStatus(false, 'MIDI 출력에 접근할 수 없습니다');
       connectButton.hidden = false;
       connectButton.disabled = false;
     }
@@ -529,37 +616,16 @@
     return shortcut && presets[activePreset].pads.some((pad, index) => index !== selectedPad && pad.shortcut === shortcut);
   }
 
-  function saveMessage() {
-    const type = $('midiType').value;
-    const message = readMessage({
-      type,
-      channel: $('midiChannel').valueAsNumber,
-      number: $('midiNumber').valueAsNumber,
-      value: $('midiValue').valueAsNumber,
-    });
-    if (type && !message) return;
-    updatePad({ message });
-  }
-
   $('midiName').oninput = (event) => updatePad({ name: event.target.value.trim() });
-  $('midiType').onchange = () => {
-    const message = presets[activePreset].pads[selectedPad].message;
-    // A partially edited number should not block changing the message type.
-    for (const [id, key, fallback] of [['midiChannel', 'channel', 1], ['midiNumber', 'number', 0], ['midiValue', 'value', 127]]) {
-      if (!$(id).value || !$(id).validity.valid) $(id).value = message?.[key] ?? fallback;
-    }
-    updateMessageFields();
-    saveMessage();
+  messageAdd.onclick = () => {
+    const pad = presets[activePreset].pads[selectedPad];
+    if (!pad || pad.messages.length >= MAX_MESSAGES) return;
+    const last = pad.messages.at(-1);
+    const message = last ? { ...last } : { type: 'cc', channel: 1, number: 0, value: 127 };
+    updatePad({ messages: [...pad.messages, message] });
+    renderMessages();
+    [...messageList.querySelectorAll('.midi-message select')].at(-1)?.focus();
   };
-  for (const id of ['midiChannel', 'midiNumber', 'midiValue']) {
-    $(id).oninput = saveMessage;
-    $(id).onblur = () => {
-      if ($(id).value && $(id).validity.valid) return;
-      const message = presets[activePreset].pads[selectedPad]?.message;
-      const [key, fallback] = { midiChannel: ['channel', 1], midiNumber: ['number', 0], midiValue: ['value', 127] }[id];
-      $(id).value = message?.[key] ?? fallback;
-    };
-  }
   for (const [name, color] of PALETTE) {
     const swatch = document.createElement('button');
     swatch.type = 'button';
@@ -587,8 +653,8 @@
     colorTrigger.focus();
   });
   $('midiCopyPad').onclick = () => {
-    const { name, color, shortcut, message } = presets[activePreset].pads[selectedPad];
-    clipboard = structuredClone({ name, color, shortcut, message });
+    const { name, color, shortcut, messages } = presets[activePreset].pads[selectedPad];
+    clipboard = structuredClone({ name, color, shortcut, messages });
     paste.disabled = false;
     toast('패드 설정을 복사했습니다.');
   };
@@ -640,7 +706,7 @@
     },
     trigger(id) {
       const match = findPad(id);
-      if (match) triggerPad(match.index, match.preset);
+      if (match) triggerPad(match.index, match.preset, false);
     },
   };
   refreshMarkerMidiLabels();

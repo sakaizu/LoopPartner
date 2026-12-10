@@ -23,7 +23,13 @@
     <div class="spacer"></div>
 
 
-    <button class="srv" id="srvStatus" title="저장 위치">● 확인 중…</button>
+    <button class="srv" id="srvStatus" title="저장 위치" hidden>● 확인 중…</button>
+    <div class="midi-device" role="group" aria-label="MIDI 출력 장치">
+      <span class="midi-led" id="midiStatus" role="img" aria-label="MIDI 출력 확인 중" title="MIDI 출력 확인 중"></span>
+      <span class="visually-hidden" id="midiStatusText" role="status"></span>
+      <button class="btn" id="midiConnect" type="button" hidden>MIDI 연결</button>
+      <select id="midiOutput" aria-label="MIDI 출력 장치" disabled></select>
+    </div>
     <button class="btn" id="btnFeedback" type="button" aria-haspopup="dialog">피드백</button>
   </header>
 
@@ -93,6 +99,7 @@
     <div class="marker-track" id="markerTrack" role="group" aria-label="음원 마커" hidden>
       <div class="marker-lane" id="markerLane" title="빈 위치를 더블클릭하여 마커 추가"></div>
       <div class="marker-labels" id="markerLabels"></div>
+      <div class="midi-drop-preview" id="midiDropPreview" hidden></div>
     </div>
     <div class="drophint" id="dropHint">
       <div>
@@ -224,13 +231,7 @@
   </section>
 
 </div>
-  <section class="midibar" id="midiPanel" aria-labelledby="midiHeading" hidden>
-    <h2 id="midiHeading">MIDI 출력</h2>
-    <div class="midi-toolbar">
-      <button class="btn" id="midiConnect" type="button" hidden>MIDI 출력 연결</button>
-      <select id="midiOutput" aria-label="MIDI 출력 장치" disabled></select>
-      <span id="midiStatus" role="status"></span>
-    </div>
+  <section class="midibar" id="midiPanel" aria-label="MIDI 출력" hidden>
     <div class="midi-presets">
       <div class="loopset-switcher" role="group" aria-label="MIDI 프리셋">
         <button class="loopset-tab loopset-add" type="button" id="midiAddPreset" aria-label="프리셋 추가" title="프리셋 추가">+</button>
@@ -243,35 +244,24 @@
           <div class="midi-fields">
             <label>이름 <input id="midiName" maxlength="40" size="12"></label>
             <label>단축키 <input id="midiShortcut" class="midi-shortcut" readonly placeholder="키 누르기" title="영문 또는 숫자 키를 누르세요. 삭제는 Backspace 또는 Delete."></label>
+            <div class="midi-color-picker">
+              <button class="btn midi-icon-btn midi-color-trigger" id="midiColorTrigger" type="button" data-tip="색상" aria-controls="midiColor" aria-expanded="false">
+                <span class="midi-color-preview" aria-hidden="true"></span>
+              </button>
+              <div class="midi-palette" id="midiColor" role="group" aria-label="패드 색상" hidden></div>
+            </div>
+            <div class="midi-pad-tools">
+              <button class="btn midi-icon-btn" type="button" id="midiCopyPad" data-tip="복사" aria-label="패드 설정 복사"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 3.5v-1a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h1"/></svg></button>
+              <button class="btn midi-icon-btn" type="button" id="midiPastePad" data-tip="붙여넣기" aria-label="패드 설정 붙여넣기" disabled><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5h1.5a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1h1.5"/><rect x="5.5" y="1.5" width="5" height="2.5" rx=".5"/><path d="M6 9l1.6 1.6L10.5 7.5"/></svg></button>
+            </div>
           </div>
-          <div class="midi-color-picker">
-            <button class="btn midi-color-trigger" id="midiColorTrigger" type="button" aria-controls="midiColor" aria-expanded="false">
-              <span class="midi-color-preview" aria-hidden="true"></span>
-              <span>색상</span>
-            </button>
-            <div class="midi-palette" id="midiColor" role="group" aria-label="패드 색상" hidden></div>
-          </div>
-          <div class="midi-fields">
-            <label>메시지 <select id="midiType">
-              <option value="">지정 안 함</option>
-              <option value="cc">Control Change</option>
-              <option value="program">Program Change</option>
-              <option value="noteOn">Note On</option>
-              <option value="noteOff">Note Off</option>
-            </select></label>
-            <label id="midiChannelLabel">채널 <input id="midiChannel" class="num" type="number" min="1" max="16" value="1" required></label>
-            <label id="midiNumberLabel">번호 <input id="midiNumber" class="num" type="number" min="0" max="127" value="0" required></label>
-            <label id="midiValueLabel">값 <input id="midiValue" class="num" type="number" min="0" max="127" value="127" required></label>
-          </div>
-          <div class="midi-fields">
-            <button class="btn" type="button" id="midiCopyPad">복사</button>
-            <button class="btn" type="button" id="midiPastePad" disabled>붙여넣기</button>
-          </div>
+          <div class="midi-messages" id="midiMessages" role="group" aria-label="MIDI 메시지"></div>
+          <button class="btn midi-add-row midi-add-message" type="button" id="midiAddMessage" aria-label="메시지 추가" title="메시지 추가">+</button>
         </section>
       </div>
     </div>
     <section class="midi-last-output" aria-labelledby="midiLastHeading">
-      <h3 id="midiLastHeading">마지막 MIDI 송신</h3>
+      <h3 id="midiLastHeading">MIDI Log</h3>
       <p id="midiLastSent" role="status">아직 전송한 메시지가 없습니다.</p>
     </section>
   </section>

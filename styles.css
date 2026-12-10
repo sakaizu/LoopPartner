@@ -145,6 +145,16 @@ body{
 .track-marker.dragging{z-index:1}
 .track-marker.dragging .marker-flag{cursor:grabbing}
 .wavepanel.dragover{border-color:var(--accent)}
+/* MIDI 패드를 트랙에 끌어올 때 마커가 생길 위치 */
+.midi-drop-preview{
+  position:absolute;top:0;bottom:0;width:0;
+  border-left:1px dashed var(--accent);pointer-events:none;
+}
+.midi-drop-preview::before{
+  content:"";position:absolute;top:0;left:-1px;width:9px;height:var(--marker-height);
+  background:var(--accent);opacity:.75;
+}
+.midi-drop-preview[hidden]{display:none}
 .drophint{
   position:absolute;inset:0;display:grid;place-items:center;
   color:var(--dim);text-align:center;pointer-events:none;
@@ -415,7 +425,8 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
   flex: 0 0 min(42%, clamp(280px, calc(100vw - 900px), 480px));
   min-width: 0;
   overflow: auto;
-  padding: 18px 16px;
+  flex-direction: column;
+  padding: 12px 16px 16px;
   border-left: 1px solid var(--line);
   background: var(--panel);
 }
@@ -427,9 +438,30 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
   gap: 8px;
 }
 .midibar [hidden] { display: none; }
-.midi-presets { margin-top: 14px; container-type: inline-size; }
+/* 패널은 화면 높이에 맞추고, 메시지 목록만 스크롤.
+   패드가 많아 메시지 목록 최소 높이도 안 나오면 프리셋 본문 전체가 스크롤된다. */
+.midibar:not([hidden]) { display: flex; }
+.midibar > *, .midi-presets > * { flex: none; }
+.midibar > .midi-presets {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.midi-presets > .loopbar-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.midi-presets > .loopbar-body > * { flex-shrink: 0; }
+.midi-presets > .loopbar-body > #midiPreset { flex: 1 1 auto; min-height: 0; }
+.midi-presets { container-type: inline-size; }
 #midiPreset {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   margin-top: 14px;
   padding-top: 12px;
@@ -448,24 +480,103 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
 }
 #midiName { width: 9em; }
 .midi-shortcut { width: 6em; }
-.midi-color-trigger {
+#midiPreset[hidden] { display: none; }
+#midiPreset > * { flex-shrink: 0; }
+#midiPreset > .midi-messages {
+  flex: 0 1 auto;
+  min-height: 72px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.midi-messages { display: grid; align-content: start; gap: 6px; }
+.midi-message {
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 1px;
+}
+.midi-message label { flex: none; flex-wrap: nowrap; gap: 3px; white-space: nowrap; }
+.midi-message select { flex: 1 1 auto; width: 0; min-width: 4.5em; }
+.midi-message .num { width: 42px; padding: 3px 4px; }
+.midi-message-index {
+  flex: none;
+  min-width: 1em;
+  color: var(--dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.midi-message-delete {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--panel2);
+  color: var(--text);
+  font: 14px/1 sans-serif;
+  cursor: pointer;
+}
+.midi-message-delete:hover { color: #ff8b8b; }
+.midi-messages > .midi-add-message { margin-top: 0; }
+.midi-color-picker { position: relative; }
+.midi-pad-tools { display: flex; gap: 4px; margin-left: auto; }
+/* 간단한 툴팁 */
+[data-tip] { position: relative; }
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 5px);
+  right: 0;
+  z-index: 10;
+  padding: 3px 7px;
+  border: 1px solid #000;
+  border-radius: 2px;
+  background: #101112;
+  color: #e6e6e6;
+  font: 11px/1.3 -apple-system, BlinkMacSystemFont, sans-serif;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0,0,0,.5);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .12s;
+}
+[data-tip]:hover::after { opacity: 1; transition-delay: .25s; }
+[aria-expanded="true"][data-tip]::after { display: none; }
+.midi-icon-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
 }
+.midi-icon-btn:disabled { opacity: .4; cursor: default; }
 .midi-color-preview {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   border: 1px solid #ffffff55;
   border-radius: 1px;
   background: var(--swatch);
 }
 .midi-palette {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 4px;
-  max-width: 282px;
-  margin-top: 6px;
+  width: min(282px, 80vw);
+  padding: 6px;
+  border: 1px solid #121314;
+  border-radius: 2px;
+  background: #1f2123;
+  box-shadow: 0 6px 16px rgba(0,0,0,.5);
 }
 .midi-palette button {
   width: 100%;
@@ -481,7 +592,51 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
   box-shadow: inset 0 0 0 2px #242328;
   border-color: white;
 }
-#midiStatus { color: var(--dim); }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+/* 상단 바 MIDI 출력 장치 선택 + 상태 표시등 */
+.midi-device { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.midi-device [hidden], .srv[hidden] { display: none; }
+.midi-device select {
+  min-width: 0;
+  max-width: 200px;
+  padding: 4px 6px;
+  border: 1px solid #000;
+  border-radius: 1px;
+  background: #141414;
+  color: var(--text);
+  font: inherit;
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.8), 0 1px 0 rgba(255,255,255,.35);
+}
+.midi-device select:disabled { color: #777; }
+.midi-led {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid #000;
+  background: #3a3a3a;
+}
+.midi-led.on {
+  background: radial-gradient(circle at 35% 35%, #b6ffb0, #3ed44a 55%, #1f8f2a);
+  box-shadow: 0 0 6px 1px rgba(62, 212, 74, .6);
+}
+.midi-led.off {
+  background: radial-gradient(circle at 35% 35%, #ffb0a8, #e5453a 55%, #92221a);
+  box-shadow: 0 0 6px 1px rgba(229, 69, 58, .55);
+}
+/* 어두운 UI에 맞춘 얇은 스크롤바 */
+html { scrollbar-color: #4b4e53 transparent; }
+.midibar, .midibar * { scrollbar-width: thin; }
 .midi-grid {
   display: grid;
   gap: 4px;
@@ -557,7 +712,9 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
   overflow: hidden;
 }
 .midi-pad-select:hover { border-color: white; }
-.midi-pad-select[aria-pressed="true"] { border-color: white; box-shadow: inset 0 0 0 2px #292832; }
+/* 선택된 패드만 밝게 */
+.midi-pad-select { transition: filter .15s; }
+.midi-pad-select[aria-pressed="true"] { filter: brightness(1.25); }
 .midi-pad-select:focus-visible { outline: 2px solid white; outline-offset: 1px; }
 .midi-pad-letter {
   font: 600 clamp(23px, 10cqi, 42px)/.9 "Avenir Next", "Helvetica Neue", sans-serif;
@@ -589,12 +746,13 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
 }
 .midi-add-row { width: 100%; margin-top: 8px; font-size: 15px; }
 .midi-last-output {
-  margin-top: 14px;
+  margin-top: auto;
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 3px;
   background: var(--bg);
 }
+.midibar > .midi-presets + .midi-last-output { margin-top: 10px; }
 .midi-last-output h3 { margin: 0 0 3px; font-size: 12px; color: var(--text); }
 .midi-last-output p { margin: 0; color: #b9b9b9; overflow-wrap: anywhere; }
 
@@ -1053,6 +1211,7 @@ body{background:#1c1d1f}
   background:#1f2123;border:1px solid #121314;box-shadow:inset 0 1px 2px rgba(0,0,0,.55);
 }
 #midiPreset{border-top-color:var(--deck-edge)}
+.midi-message{background:#222427;border-color:#121314}
 .midi-last-output{background:#1f2123;border-color:#121314}
 
 /* 패널 간격 최소화 */
