@@ -349,6 +349,7 @@ async function loadFile(file, opts = {}) {
   state.loopSets = [createLoopSet(0)];
   state.activeLoopSet = 0;
   state.active = 0;
+  applyVolumeData(null);   // 저장된 볼륨이 없는 곡은 기본값에서 시작
 
   const project = opts.data
     ? (opts.dir === state.libDir ? opts.data : null)
@@ -1297,20 +1298,36 @@ function createStereoMeter(ctx) {
   return { input, l, r };
 }
 
+// createMediaElementSource 는 요소당 한 번만 가능하므로 따로 보관한다.
+let mediaSource = null;
+let mediaGraphFailed = false;
+
 function ensureMediaGraph() {
   if (transposeGraph?.source) return true;
+  if (mediaGraphFailed) return false;
   try {
     transposeContext ||= new AudioContext();
-    const source = transposeContext.createMediaElementSource(audio);
+    mediaSource ||= transposeContext.createMediaElementSource(audio);
     mediaOut = transposeContext.createGain();
     mediaOut.connect(transposeContext.destination);
     mediaMeter = createStereoMeter(transposeContext);
     mediaOut.connect(mediaMeter.input);
-    source.connect(mediaOut);
-    transposeGraph = { source, processor: null, shifted: false };
+    mediaSource.connect(mediaOut);
+    transposeGraph = { source: mediaSource, processor: null, shifted: false };
     return true;
   } catch (error) {
     console.warn('Media graph initialization failed', error);
+    // 요소가 이미 AudioContext 에 잡혔다면 최소한 소리는 나도록 출력에 직접 연결한다.
+    mediaGraphFailed = true;
+    mediaOut = mediaMeter = null;
+    if (mediaSource) {
+      try {
+        mediaSource.disconnect();
+        mediaSource.connect(transposeContext.destination);
+      } catch (fallbackError) {
+        console.warn('Media fallback connection failed', fallbackError);
+      }
+    }
     return false;
   }
 }
@@ -1417,11 +1434,15 @@ const volumeFaders = { media: 'volRange', monitor: 'inVol', recording: 'recordin
 function volumeData() {
   return Object.fromEntries(Object.entries(volumeFaders).map(([k, id]) => [k, +$(id).value]));
 }
+function defaultVolume(key) {
+  if (key === 'monitor') return typeof inpSavedVolume === 'function' ? inpSavedVolume() : 100;
+  return key === 'media' ? 80 : 100;
+}
+/** 곡별 볼륨 적용. 저장된 값이 없으면 직전 곡 값이 남지 않도록 기본값으로 되돌린다. */
 function applyVolumeData(volumes) {
-  if (!volumes || typeof volumes !== 'object') return;
+  const saved = volumes && typeof volumes === 'object' ? volumes : {};
   for (const [k, id] of Object.entries(volumeFaders)) {
-    const v = volumes[k];
-    if (!Number.isFinite(v)) continue;
+    const v = Number.isFinite(saved[k]) ? saved[k] : defaultVolume(k);
     const el = $(id);
     el.value = clamp(v, 0, +el.max);
     el.dispatchEvent(new Event('input', { bubbles: true }));

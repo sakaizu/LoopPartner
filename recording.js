@@ -436,9 +436,13 @@ async function syncRecordingPlayback() {
     stretched.length = 0;
   }
   if (request !== recordingPlaybackRequest) return;
+  // 노드 준비(비동기) 동안 상태가 바뀌었으면 예약하지 않는다. 속도가 바뀌었으면 처음부터 다시.
+  if (audio.paused || audio.seeking || !mixerAudible('recording') || recordingTake) return;
+  if (audio.playbackRate !== rate) { void syncRecordingPlayback(); return; }
   const anchor = ctx.currentTime;
   const position2 = audio.currentTime;   // 노드 준비 중 진행된 재생 위치 반영
   stretched.forEach((clip, i) => {
+    if (clip.end <= position2) return;   // 준비하는 사이 이미 끝난 클립
     const node = nodes[i];
     node.disconnect();
     node.connect(recordingOutput);

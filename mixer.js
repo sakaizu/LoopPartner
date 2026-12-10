@@ -2,10 +2,11 @@
 
 const mixerFaders = [
   { fader: $('volRange'),        meter: $('meterMedia'),     reset: 80,  level: () => stereoLevel(mediaMeter) },
-  { fader: $('inVol'),           meter: $('meterMonitor'),   reset: 100, level: () => inp.analyser ? [inp.level || 0, inp.level || 0] : null },
+  { fader: $('inVol'),           meter: $('meterMonitor'),   reset: 100, level: monitorLevel },
   { fader: $('recordingVolume'), meter: $('meterRecording'), reset: 100, level: () => stereoLevel(recordingMeter) },
 ];
 const mixerBuf = new Float32Array(1024);
+const mixerZero = [0, 0];
 
 function analyserLevel(node) {
   node.getFloatTimeDomainData(mixerBuf);
@@ -13,6 +14,15 @@ function analyserLevel(node) {
   for (let i = 0; i < mixerBuf.length; i++) { const a = Math.abs(mixerBuf[i]); if (a > peak) peak = a; }
   const db = peak > 0 ? 20 * Math.log10(peak) : -90;
   return clamp((db + 60) / 60, 0, 1);        // −60 dBFS ~ 0 dBFS
+}
+
+/* 모니터 미터는 실제로 들리는 소리(포스트 페이더)만 표시한다 */
+function monitorLevel() {
+  if (!inp.analyser || !inp.monitor || inp.tunerMute || !mixerAudible('monitor')) return null;
+  const gain = faderGain(inp.volume);
+  if (!(gain > 0) || !inp.level) return null;
+  const v = clamp((inp.level || 0) + 20 * Math.log10(gain) / 60, 0, 1);   // 미터 눈금은 −60~0 dBFS
+  return [v, v];
 }
 
 function stereoLevel(meter) {
@@ -46,20 +56,28 @@ for (const { fader, reset } of mixerFaders) {
   fader.addEventListener('dblclick', () => {
     fader.value = reset;
     fader.dispatchEvent(new Event('input', { bubbles: true }));
+    fader.dispatchEvent(new Event('change', { bubbles: true }));   // 저장
   });
 }
 
 /* 미터 갱신 (L/R) */
 const mixerBars = mixerFaders.map((f) => [...f.meter.querySelectorAll('i')]);
 const mixerLevels = mixerFaders.map(() => [0, 0]);
+/* 소리가 날 수 있는 상태일 때만 분석기를 읽고, 미터가 0 이면 DOM 도 건드리지 않는다 */
+function mixerActive() {
+  return !audio.paused || Boolean(inp.analyser) || Boolean(recordingTake);
+}
 function mixerLoop() {
+  const active = mixerActive();
   mixerFaders.forEach((f, i) => {
-    const lr = f.level() || [0, 0];
+    const lr = (active && f.level()) || mixerZero;
     lr.forEach((v, ch) => {
       const prev = mixerLevels[i][ch];
       const next = v > prev ? v : prev * 0.9;
-      mixerLevels[i][ch] = next < 0.005 ? 0 : next;
-      mixerBars[i][ch].style.clipPath = `inset(${(1 - mixerLevels[i][ch]) * 100}% 0 0 0)`;
+      const level = next < 0.005 ? 0 : next;
+      if (level === prev && level === 0) return;
+      mixerLevels[i][ch] = level;
+      mixerBars[i][ch].style.clipPath = `inset(${(1 - level) * 100}% 0 0 0)`;
     });
   });
   requestAnimationFrame(mixerLoop);

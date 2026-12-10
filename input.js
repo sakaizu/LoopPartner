@@ -12,6 +12,7 @@ const inp = {
   buf: null, raf: 0,
   monitor: false, tuner: false, tunerMute: false,
   deviceId: '', channel: '0', channels: 1, volume: 100, ref: 440,
+  savedVolume: 100,  // 전역 모니터 볼륨 (곡별 볼륨이 적용된 volume 과 분리해 저장)
   hist: [],          // 최근 검출 주파수 (중앙값으로 흔들림 억제)
   lastHit: 0,        // 마지막으로 음을 잡은 시각(ms)
   lastTune: 0,       // 마지막 튜너 계산 시각(ms)
@@ -26,14 +27,18 @@ function inpLoadPrefs() {
     const p = JSON.parse(localStorage.getItem(INP_KEY) || '{}');
     if (typeof p.deviceId === 'string') inp.deviceId = p.deviceId;
     if (typeof p.channel === 'string') inp.channel = p.channel;
-    if (Number.isFinite(p.volume)) inp.volume = clamp(p.volume, 0, 125);
+    if (Number.isFinite(p.volume)) inp.volume = inp.savedVolume = clamp(p.volume, 0, 125);
     if (Number.isFinite(p.ref)) inp.ref = clamp(p.ref, 415, 466);
   } catch { /* 무시 */ }
+}
+/** 곡별 볼륨이 없을 때 돌아갈 전역 모니터 볼륨 */
+function inpSavedVolume() {
+  return inp.savedVolume;
 }
 function inpSavePrefs() {
   try {
     localStorage.setItem(INP_KEY, JSON.stringify({
-      deviceId: inp.deviceId, channel: inp.channel, volume: inp.volume, ref: inp.ref,
+      deviceId: inp.deviceId, channel: inp.channel, volume: inp.savedVolume, ref: inp.ref,
     }));
   } catch { /* 무시 */ }
 }
@@ -370,9 +375,14 @@ $('inChannel').onchange = (e) => {
 $('inVol').oninput = (e) => {
   inp.volume = parseInt(e.target.value);
   $('inVolVal').textContent = `${inp.volume}%`;
-  inpSavePrefs();
   inpApplyMonitorGain();
 };
+// 전역 설정은 사용자가 페이더를 놓을 때만 저장한다.
+// (곡을 불러오며 곡별 볼륨을 적용할 때는 input 만 발생하므로 전역 설정을 덮어쓰지 않는다)
+$('inVol').addEventListener('change', () => {
+  inp.savedVolume = inp.volume;
+  inpSavePrefs();
+});
 
 $('tunerRef').oninput = (e) => {
   const v = parseFloat(e.target.value);
