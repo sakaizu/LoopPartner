@@ -21,6 +21,7 @@
     "appId": "com.looppartner.app",
     "productName": "LoopPartner",
     "mac": {
+      "icon": "build/icon.png",
       "sign": "./scripts/sign-mac.js",
       "category": "public.app-category.music",
       "target": [
@@ -38,6 +39,7 @@
       "entitlementsInherit": "build/entitlements.mac.plist"
     },
     "win": {
+      "icon": "build/icon-win.png",
       "target": [
         {
           "target": "nsis",
