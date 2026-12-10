@@ -26,7 +26,7 @@ function inpLoadPrefs() {
     const p = JSON.parse(localStorage.getItem(INP_KEY) || '{}');
     if (typeof p.deviceId === 'string') inp.deviceId = p.deviceId;
     if (typeof p.channel === 'string') inp.channel = p.channel;
-    if (Number.isFinite(p.volume)) inp.volume = clamp(p.volume, 0, 200);
+    if (Number.isFinite(p.volume)) inp.volume = clamp(p.volume, 0, 125);
     if (Number.isFinite(p.ref)) inp.ref = clamp(p.ref, 415, 466);
   } catch { /* 무시 */ }
 }
@@ -130,7 +130,7 @@ function inpRoute() {
 
 function inpApplyMonitorGain() {
   if (!inp.monGain) return;
-  const g = inp.monitor && !inp.tunerMute && !window.isRecordingSolo?.() ? inp.volume / 100 : 0;
+  const g = inp.monitor && !inp.tunerMute && (window.mixerAudible?.('monitor') ?? true) ? faderGain(inp.volume) : 0;
   inp.monGain.gain.setTargetAtTime(g, inp.ctx.currentTime, 0.015);
 }
 
@@ -231,9 +231,9 @@ async function inpOpen() {
 /* ── 모니터링 ── */
 function inpRunUI() {
   $('btnMonitor').classList.toggle('active', inp.monitor);
-  $('btnMonitor').textContent = inp.monitor ? '■ 모니터 끄기' : '🎧 모니터';
+  $('btnMonitor').textContent = 'Monitor';
   $('btnTuner').classList.toggle('active', inp.tuner);
-  $('btnTuner').textContent = inp.tuner ? '■ 튜너 끄기' : '🎵 튜너';
+  $('btnTuner').textContent = 'Tuner';
   $('btnTunerMute').classList.toggle('active', inp.tunerMute);
   $('btnTunerMute').setAttribute('aria-pressed', String(inp.tunerMute));
   $('btnTunerMute').textContent = inp.tunerMute ? '입력 음소거됨' : '튜너 음소거';

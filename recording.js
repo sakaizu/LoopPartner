@@ -12,6 +12,7 @@ let savedRecordingClips = recordingClips;
 let recordingUploads = Promise.resolve();
 let recordingPlaybackContext = null;
 let recordingOutput = null;
+let recordingMeter = null;
 let recordingLoadFailed = false;
 let recordingTake = null;
 let recordingMix = null;
@@ -356,6 +357,40 @@ function failRecording(take, err) {
   toast('녹음 중단 · ' + err.message, 4000);
 }
 
+// 재생 속도가 녹음 당시와 다르면 음정이 유지되도록 Signalsmith 스트레치 노드로 재생.
+// 노드에는 클립 구간만 넣어 두고, 구간 밖(앞/뒤)은 노드가 무음으로 채운다.
+const recordingStretchNodes = new WeakMap();   // clip → { ctx, promise }
+let recordingStretchActive = new Set();
+
+function recordingStretchNode(clip, ctx) {
+  let entry = recordingStretchNodes.get(clip);
+  if (entry?.ctx !== ctx) {
+    entry = { ctx, promise: (async () => {
+      const node = await SignalsmithStretch(ctx, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+      await node.configure({ blockMs: 40 });
+      const { buffer } = clip;
+      const from = Math.max(0, Math.floor((clip.start - clip.origin) / clip.rate * buffer.sampleRate));
+      const to = Math.min(buffer.length, Math.ceil((clip.end - clip.origin) / clip.rate * buffer.sampleRate));
+      let data = buffer.getChannelData(0).slice(from, to);
+      if (buffer.sampleRate !== ctx.sampleRate) {   // 노드는 컨텍스트 샘플레이트 기준으로 읽으므로 리샘플
+        const part = new AudioBuffer({ length: data.length, numberOfChannels: 1, sampleRate: buffer.sampleRate });
+        part.copyToChannel(data, 0);
+        const off = new OfflineAudioContext(1, Math.ceil(part.duration * ctx.sampleRate), ctx.sampleRate);
+        const src = off.createBufferSource();
+        src.buffer = part;
+        src.connect(off.destination);
+        src.start();
+        data = (await off.startRendering()).getChannelData(0);
+      }
+      await node.addBuffers([data]);
+      return node;
+    })() };
+    entry.promise.catch(() => recordingStretchNodes.delete(clip));
+    recordingStretchNodes.set(clip, entry);
+  }
+  return entry.promise;
+}
+
 function stopRecordingPlayback() {
   recordingPlaybackRequest++;
   for (const source of recordingSources) {
@@ -363,11 +398,16 @@ function stopRecordingPlayback() {
     source.disconnect();
   }
   recordingSources = [];
+  for (const node of recordingStretchActive) {
+    node.stop();
+    node.disconnect();
+  }
+  recordingStretchActive = new Set();
 }
 
 async function syncRecordingPlayback() {
   stopRecordingPlayback();
-  if (!recordingClips.length || recordingMix === 'mute' || recordingTake || audio.paused || audio.seeking || audio.readyState < 3) return;
+  if (!recordingClips.length || !mixerAudible('recording') || recordingTake || audio.paused || audio.seeking || audio.readyState < 3) return;
   const request = recordingPlaybackRequest;
   let ctx;
   try {
@@ -378,14 +418,37 @@ async function syncRecordingPlayback() {
   if (recordingOutput?.context !== ctx) {
     recordingOutput?.disconnect();
     recordingOutput = ctx.createGain();
-    recordingOutput.gain.value = recordingVolume.valueAsNumber / 100;
+    recordingOutput.gain.value = faderGain(recordingVolume.valueAsNumber);
     recordingOutput.connect(ctx.destination);
+    recordingMeter = createStereoMeter(ctx);
+    recordingOutput.connect(recordingMeter.input);
   }
   const position = audio.currentTime;
   const rate = audio.playbackRate;
+  const clips = recordingClips.filter((clip) => clip.end > Math.max(clip.start, position));
+  const stretched = clips.filter((clip) => Math.abs(rate / clip.rate - 1) > 1e-6);
+  let nodes;
+  try {
+    nodes = await Promise.all(stretched.map((clip) => recordingStretchNode(clip, ctx)));
+  } catch (err) {
+    console.warn('Recording stretch unavailable', err);
+    nodes = [];
+    stretched.length = 0;
+  }
+  if (request !== recordingPlaybackRequest) return;
   const anchor = ctx.currentTime;
-  for (const clip of recordingClips) {
-    const start = Math.max(clip.start, position);
+  const position2 = audio.currentTime;   // 노드 준비 중 진행된 재생 위치 반영
+  stretched.forEach((clip, i) => {
+    const node = nodes[i];
+    node.disconnect();
+    node.connect(recordingOutput);
+    // 지금부터 진행: 입력 위치가 음수면(클립 시작 전) 무음, 클립 끝 이후도 무음
+    node.schedule({ active: true, input: (position2 - clip.start) / clip.rate, output: anchor, rate: rate / clip.rate });
+    recordingStretchActive.add(node);
+  });
+  for (const clip of clips) {
+    if (stretched.includes(clip)) continue;
+    const start = Math.max(clip.start, position2);
     const end = clip.end;
     if (end <= start) continue;
     const source = ctx.createBufferSource();
@@ -396,7 +459,7 @@ async function syncRecordingPlayback() {
       source.disconnect();
       recordingSources = recordingSources.filter((node) => node !== source);
     };
-    source.start(anchor + (start - position) / rate, (start - clip.origin) / clip.rate, (end - start) / clip.rate);
+    source.start(anchor + (start - position2) / rate, (start - clip.origin) / clip.rate, (end - start) / clip.rate);
     recordingSources.push(source);
   }
 }
@@ -416,16 +479,34 @@ function setRecordingWaveVisible(visible) {
   drawRecordingWave();
 }
 
-function isRecordingSolo() {
-  return recordingMix === 'solo';
+/* 믹서 솔로/뮤트: 음원·모니터는 여기서, 녹음 트랙은 recordingMix(REC 줄 버튼과 공유) */
+const mixerSolo = { media: false, monitor: false };
+const mixerMute = { media: false, monitor: false };
+let recordingAudible = true;
+
+function mixerAnySolo() {
+  return mixerSolo.media || mixerSolo.monitor || recordingMix === 'solo';
+}
+
+function mixerChannelState(ch) {
+  return ch === 'recording'
+    ? { solo: recordingMix === 'solo', mute: recordingMix === 'mute' }
+    : { solo: mixerSolo[ch], mute: mixerMute[ch] };
+}
+
+function mixerAudible(ch) {
+  const { solo, mute } = mixerChannelState(ch);
+  return !mute && (!mixerAnySolo() || solo);
 }
 
 function applyRecordingMix() {
-  const solo = isRecordingSolo();
-  audio.muted = solo;
-  audio.volume = $('volRange').value / 100 * (recordingMix === 'focus' ? 0.25 : 1);
-  if (metro.output) metro.output.gain.value = solo ? 0 : 1;
+  audio.muted = !mixerAudible('media');
+  audio.volume = faderGain($('volRange').value) * (recordingMix === 'focus' ? 0.25 : 1);
+  if (metro.output) metro.output.gain.value = mixerAnySolo() ? 0 : 1;
   inpApplyMonitorGain();
+  const audible = mixerAudible('recording');
+  if (audible !== recordingAudible) { recordingAudible = audible; syncRecordingPlayback(); }
+  window.renderMixerButtons?.();
 }
 
 $('btnRecPanel').onclick = () => setRecordingWaveVisible(recordingWave.hidden);
@@ -434,7 +515,7 @@ recordingVolume.oninput = () => {
   const volume = recordingVolume.valueAsNumber;
   $('recordingVolumeValue').value = `${volume}%`;
   if (recordingOutput) {
-    recordingOutput.gain.setTargetAtTime(volume / 100, recordingOutput.context.currentTime, 0.015);
+    recordingOutput.gain.setTargetAtTime(faderGain(volume), recordingOutput.context.currentTime, 0.015);
   }
 };
 const recordingMixButtons = {
@@ -442,14 +523,12 @@ const recordingMixButtons = {
 };
 for (const [mode, button] of Object.entries(recordingMixButtons)) {
   button.onclick = () => {
-    const wasMuted = recordingMix === 'mute';
     recordingMix = recordingMix === mode ? null : mode;
     for (const [key, control] of Object.entries(recordingMixButtons)) {
       control.classList.toggle('active', key === recordingMix);
       control.setAttribute('aria-pressed', String(key === recordingMix));
     }
     applyRecordingMix();
-    if (wasMuted !== (recordingMix === 'mute')) syncRecordingPlayback();
   };
 }
 recordingWave.onclick = (event) => {

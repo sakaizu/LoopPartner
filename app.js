@@ -174,6 +174,8 @@ window.addEventListener('pagehide', () => void flushPracticeTime());
 
 /* ── 유틸 ─────────────────────────────────────────────── */
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+// 볼륨 페이더 오디오 테이퍼: 위치 100 = 0dB, 50 ≈ −18dB, 125 ≈ +5.8dB (게인 = (위치/100)³)
+const faderGain = (pos) => (Math.max(0, +pos) / 100) ** 3;
 
 function fmt(t) {
   if (!isFinite(t) || t < 0) t = 0;
@@ -224,7 +226,6 @@ function clampView() {
 
 function refreshView() {
   clampView();
-  $('zoomLabel').textContent = '×' + (state.duration / viewSpan()).toFixed(1);
   drawWave();
   drawOverlay();
 }
@@ -1248,10 +1249,12 @@ function togglePlay(restartLoop = false) {
   }
 }
 
+let rate = 100;   // 재생 속도(%)
+
 function applyRate() {
-  const r = clamp(parseFloat($('rateNum').value) || 100, 25, 200);
+  const r = clamp(rate, 25, 200);
   audio.playbackRate = r / 100;
-  const keep = $('btnPitch').classList.contains('active');
+  const keep = true; // 피치 락 항상 켜짐
   audio.preservesPitch = keep;
   audio.mozPreservesPitch = keep;
   audio.webkitPreservesPitch = keep;
@@ -1274,14 +1277,53 @@ function updateTransposeControls() {
   $('transposeValue').value = String(value);
 }
 
+/* 음원은 항상 Web Audio 경로(source → [조옮김] → mediaOut → 출력)를 거친다.
+   mediaOut 에서 믹서 L/R 레벨미터를 뽑는다. */
+let mediaOut = null;
+let mediaMeter = null;
+
+function createStereoMeter(ctx) {
+  const input = ctx.createGain();          // 모노 입력도 L/R 양쪽으로 펼친다
+  input.channelCount = 2;
+  input.channelCountMode = 'explicit';
+  input.channelInterpretation = 'speakers';
+  const split = ctx.createChannelSplitter(2);
+  const l = ctx.createAnalyser();
+  const r = ctx.createAnalyser();
+  l.fftSize = r.fftSize = 1024;
+  input.connect(split);
+  split.connect(l, 0);
+  split.connect(r, 1);
+  return { input, l, r };
+}
+
+function ensureMediaGraph() {
+  if (transposeGraph?.source) return true;
+  try {
+    transposeContext ||= new AudioContext();
+    const source = transposeContext.createMediaElementSource(audio);
+    mediaOut = transposeContext.createGain();
+    mediaOut.connect(transposeContext.destination);
+    mediaMeter = createStereoMeter(transposeContext);
+    mediaOut.connect(mediaMeter.input);
+    source.connect(mediaOut);
+    transposeGraph = { source, processor: null, shifted: false };
+    return true;
+  } catch (error) {
+    console.warn('Media graph initialization failed', error);
+    return false;
+  }
+}
+
 function resumeTransposeContext() {
+  ensureMediaGraph();
   if (transposeContext && transposeContext.state !== 'running') {
     transposeContext.resume().catch(console.warn);
   }
 }
 
 function updateTransposeRoute() {
-  if (!transposeGraph) return;
+  if (!transposeGraph?.processor) return;
   const { source, processor } = transposeGraph;
   const semitones = transposeSemitones;
   if (semitones) processor.schedule({ semitones });
@@ -1290,32 +1332,35 @@ function updateTransposeRoute() {
   // The media element remains the clock for loops, seeks, speed and recording.
   source.disconnect();
   if (semitones) {
-    processor.connect(transposeContext.destination);
+    processor.connect(mediaOut);
     source.connect(processor);
   } else {
     processor.disconnect();
-    source.connect(transposeContext.destination);
+    source.connect(mediaOut);
   }
   transposeGraph.shifted = Boolean(semitones);
 }
 
+let transposeLoading = false;
+
 async function initTranspose() {
+  if (transposeLoading || transposeGraph?.processor) return;
+  transposeLoading = true;
   try {
-    transposeContext = new AudioContext();
+    if (!ensureMediaGraph()) throw new Error('media graph unavailable');
     resumeTransposeContext();
     const processor = await SignalsmithStretch(transposeContext);
     await processor.configure({ blockMs: 40 });
     await processor.start({ semitones: transposeSemitones });
-    const source = transposeContext.createMediaElementSource(audio);
-    transposeGraph = { source, processor };
+    transposeGraph.processor = processor;
     updateTransposeRoute();
   } catch (error) {
     console.warn('Transpose initialization failed', error);
-    transposeContext?.close().catch(console.warn);
-    transposeContext = null;
     transposeUnavailable = true;
     setTranspose(0);
     toast('이 환경에서는 조옮김을 사용할 수 없습니다');
+  } finally {
+    transposeLoading = false;
   }
 }
 
@@ -1324,7 +1369,7 @@ function setTranspose(value) {
     ? clamp(value, -transposeLimit, transposeLimit)
     : 0;
   updateTransposeControls();
-  if (transposeSemitones && !transposeContext) initTranspose();
+  if (transposeSemitones && !transposeGraph?.processor) initTranspose();
   updateTransposeRoute();
 }
 
@@ -1354,25 +1399,35 @@ $('btnOut').onclick = () => {
   setLoop(state.active, start, audio.currentTime);
 };
 
-$('btnPitch').onclick = (e) => { e.currentTarget.classList.toggle('active'); applyRate(); };
 
-$('btnZoomIn').onclick  = () => zoomStep(1 / 1.6);
-$('btnZoomOut').onclick = () => zoomStep(1.6);
-$('btnFit').onclick     = fitView;
-
-$('rateRange').oninput = (e) => { $('rateNum').value = e.target.value; applyRate(); };
-$('rateNum').oninput   = (e) => { $('rateRange').value = clamp(e.target.value, 25, 150); applyRate(); };
 
 document.querySelectorAll('.btn.step[data-rate]').forEach((b) => {
   b.onclick = () => nudgeRate(+b.dataset.rate);
 });
-$('btnRate100').onclick = () => setRate(100);
+$('rateVal').onclick = () => setRate(100);
 
 $('volRange').oninput = (e) => {
-  $('volVal').textContent = e.target.value;
+  $('volVal').value = `${e.target.value}%`;
   applyRecordingMix();
 };
-audio.volume = 0.8;
+audio.volume = faderGain(80);
+
+/* 라이브러리별 볼륨: 페이더를 놓을 때 저장 */
+const volumeFaders = { media: 'volRange', monitor: 'inVol', recording: 'recordingVolume' };
+function volumeData() {
+  return Object.fromEntries(Object.entries(volumeFaders).map(([k, id]) => [k, +$(id).value]));
+}
+function applyVolumeData(volumes) {
+  if (!volumes || typeof volumes !== 'object') return;
+  for (const [k, id] of Object.entries(volumeFaders)) {
+    const v = volumes[k];
+    if (!Number.isFinite(v)) continue;
+    const el = $(id);
+    el.value = clamp(v, 0, +el.max);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+for (const id of Object.values(volumeFaders)) $(id).addEventListener('change', () => persist());
 
 audio.addEventListener('play', () => {
   if (markerMidiTime === null) resetMarkerMidiPosition(audio.currentTime);
@@ -1418,8 +1473,9 @@ function loopData() {
     file: state.fileName,
     size: state.fileSize,
     duration: +state.duration.toFixed(3),
-    rate: parseFloat($('rateNum').value),
+    rate,
     transpose: transposeSemitones,
+    volumes: volumeData(),
     savedAt: new Date().toISOString(),
     ...(state.midiCues && { midiCues: state.midiCues }),
     activeLoopSet: state.activeLoopSet,
@@ -1472,11 +1528,12 @@ function applyLoopData(data) {
   });
   renderMarkers();
   if (data.rate) {
-    $('rateNum').value = data.rate;
-    $('rateRange').value = clamp(data.rate, 25, 150);
+    rate = clamp(+data.rate || 100, 25, 200);
+    renderRate();
     applyRate();
   }
   setTranspose(data.transpose);
+  applyVolumeData(data.volumes);
   renderLoopSets();
   renderSlots();
   drawWave();
@@ -2056,16 +2113,21 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
 });
 
+function renderRate() {
+  const el = $('rateVal');
+  el.textContent = `${rate}%`;
+  el.classList.toggle('changed', rate !== 100);
+}
+
 function setRate(v) {
-  v = clamp(v, 25, 200);
-  $('rateNum').value   = v;
-  $('rateRange').value = clamp(v, 25, 150);
+  rate = clamp(Math.round(v), 25, 200);
+  renderRate();
   applyRate();
   persist();
 }
 
 function nudgeRate(d) {
-  setRate((parseFloat($('rateNum').value) || 100) + d);
+  setRate(rate + d);
 }
 
 /* ── 리사이즈 ── */
@@ -2099,7 +2161,7 @@ function metroCtx() {
   if (!metro.ctx) {
     metro.ctx = new (window.AudioContext || window.webkitAudioContext)();
     metro.output = metro.ctx.createGain();
-    metro.output.gain.value = isRecordingSolo() ? 0 : 1;
+    metro.output.gain.value = mixerAnySolo() ? 0 : 1;
     metro.output.connect(metro.ctx.destination);
   }
   if (metro.ctx.state === 'suspended') metro.ctx.resume();

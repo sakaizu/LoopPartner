@@ -22,46 +22,27 @@
 
     <div class="spacer"></div>
 
-    <div class="field">
-      <span>Speed</span>
-      <button class="btn step" data-rate="-10" title="−10%">−10</button>
-      <button class="btn step" data-rate="-5"  title="−5% ([)">−5</button>
-      <input type="range" id="rateRange" min="25" max="150" step="1" value="100">
-      <input type="number" id="rateNum" min="25" max="200" step="1" value="100" class="num">
-      <span class="unit">%</span>
-      <button class="btn step" data-rate="5"  title="+5% (])">+5</button>
-      <button class="btn step" data-rate="10" title="+10%">+10</button>
-      <button class="btn step" id="btnRate100" title="원래 속도로 (0으로 리셋)">100</button>
-    </div>
-    <button class="btn toggle active" id="btnPitch" title="속도를 바꿔도 음정 유지">♪ Pitch Lock</button>
-
-    <label class="field">
-      <span>Vol</span>
-      <input type="range" id="volRange" min="0" max="100" step="1" value="80">
-      <span class="num-ro" id="volVal">80</span>
-    </label>
 
     <button class="srv" id="srvStatus" title="저장 위치">● 확인 중…</button>
     <button class="btn" id="btnFeedback" type="button" aria-haspopup="dialog">피드백</button>
   </header>
 
+<div class="upper">
+<div class="upper-main">
+
+
   <!-- ───────────────── 입력 · 모니터 · 튜너 ───────────────── -->
   <section class="inputbar">
     <div class="inrow">
-      <span class="metro-title">🎸 입력</span>
+      <span class="metro-title">입력</span>
       <select id="inDevice" class="beat-sel in-dev" title="오디오 입력 장치"></select>
-      <button class="btn step" id="btnInRefresh" title="마이크 권한 요청 · 장치 목록 새로고침">🔄</button>
+      <button class="btn step" id="btnInRefresh" title="마이크 권한 요청 · 장치 목록 새로고침" aria-label="입력 장치 목록 새로고침"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.46-3.54"/><path d="M13 2.5v3h-3"/></svg></button>
       <select id="inChannel" class="beat-sel" title="입력 채널 (오디오 인터페이스의 몇 번 입력인지)"></select>
       <div class="inlevel" title="입력 레벨"><i id="inLevel"></i></div>
       <div class="sep"></div>
-      <button class="btn toggle" id="btnMonitor" title="선택한 입력을 스피커/헤드폰으로 들려줍니다 (헤드폰 권장 — 스피커+내장 마이크는 하울링)">🎧 모니터</button>
-      <div class="field">
-        <span>볼륨</span>
-        <input type="range" id="inVol" min="0" max="200" step="1" value="100">
-        <span class="num-ro" id="inVolVal">100%</span>
-      </div>
+      <button class="btn toggle" id="btnMonitor" title="선택한 입력을 스피커/헤드폰으로 들려줍니다 (헤드폰 권장 — 스피커+내장 마이크는 하울링)">Monitor</button>
       <div class="sep"></div>
-      <button class="btn toggle" id="btnTuner">🎵 튜너</button>
+      <button class="btn toggle" id="btnTuner">Tuner</button>
     </div>
     <div class="tuner" id="tunerPanel" hidden>
       <div class="tuner-meter">
@@ -81,7 +62,7 @@
 
   <!-- ───────────────── 메트로놈 ───────────────── -->
   <section class="metrobar">
-    <span class="metro-title">♩ 메트로놈</span>
+    <span class="metro-icon" title="메트로놈" aria-label="메트로놈" role="img"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 1.5h5l3 13h-11z"/><path d="M2.5 11.5h11"/><path d="M8 11.5l4-7"/></svg></span>
     <button class="btn toggle" id="btnMetro">▶ Start</button>
     <div class="beat-dots" id="beatDots"></div>
     <div class="sep"></div>
@@ -128,11 +109,6 @@
       <button class="btn toggle" id="btnRecordingMute" type="button" aria-pressed="false">Mute</button>
       <button class="btn toggle" id="btnRecordingSolo" type="button" aria-pressed="false" title="녹음 트랙만 재생">Solo</button>
       <button class="btn toggle" id="btnRecordingFocus" type="button" aria-pressed="false" title="원곡 볼륨을 설정값의 25%로 낮춤">Focus</button>
-      <label class="field">
-        <span>녹음 볼륨</span>
-        <input type="range" id="recordingVolume" min="0" max="200" step="1" value="100">
-        <output class="num-ro" id="recordingVolumeValue" for="recordingVolume">100%</output>
-      </label>
       <span id="recordingStatus" role="status">음원을 먼저 열어 주세요</span>
     </div>
     <div class="recording-wave" id="recordingWave" hidden>
@@ -140,6 +116,52 @@
       <div id="recordingHead" aria-hidden="true"></div>
     </div>
   </section>
+
+</div>
+
+  <!-- ───────────────── 믹서 ───────────────── -->
+  <aside class="mixer" aria-label="볼륨 믹서">
+    <div class="strip">
+      <div class="fader-area">
+        <div class="fader-scale" aria-hidden="true"></div>
+        <input type="range" class="fader" id="volRange" min="0" max="100" step="1" value="80" aria-label="음원 볼륨">
+        <div class="meter" id="meterMedia" aria-hidden="true"><i></i><i></i></div>
+      </div>
+      <output class="strip-val" id="volVal" for="volRange">80%</output>
+      <div class="strip-sm" role="group" aria-label="음원 솔로/뮤트">
+        <button class="sm-btn" type="button" data-ch="media" data-act="solo" aria-pressed="false" title="음원 솔로">S</button>
+        <button class="sm-btn" type="button" data-ch="media" data-act="mute" aria-pressed="false" title="음원 뮤트">M</button>
+      </div>
+      <div class="strip-name">음원</div>
+    </div>
+    <div class="strip">
+      <div class="fader-area">
+        <div class="fader-scale" aria-hidden="true"></div>
+        <input type="range" class="fader" id="inVol" min="0" max="125" step="1" value="100" aria-label="모니터링 볼륨">
+        <div class="meter" id="meterMonitor" aria-hidden="true"><i></i><i></i></div>
+      </div>
+      <output class="strip-val" id="inVolVal" for="inVol">100%</output>
+      <div class="strip-sm" role="group" aria-label="모니터 솔로/뮤트">
+        <button class="sm-btn" type="button" data-ch="monitor" data-act="solo" aria-pressed="false" title="모니터 솔로">S</button>
+        <button class="sm-btn" type="button" data-ch="monitor" data-act="mute" aria-pressed="false" title="모니터 뮤트">M</button>
+      </div>
+      <div class="strip-name">모니터</div>
+    </div>
+    <div class="strip">
+      <div class="fader-area">
+        <div class="fader-scale" aria-hidden="true"></div>
+        <input type="range" class="fader" id="recordingVolume" min="0" max="125" step="1" value="100" aria-label="녹음 트랙 볼륨">
+        <div class="meter" id="meterRecording" aria-hidden="true"><i></i><i></i></div>
+      </div>
+      <output class="strip-val" id="recordingVolumeValue" for="recordingVolume">100%</output>
+      <div class="strip-sm" role="group" aria-label="녹음 솔로/뮤트">
+        <button class="sm-btn" type="button" data-ch="recording" data-act="solo" aria-pressed="false" title="녹음 솔로">S</button>
+        <button class="sm-btn" type="button" data-ch="recording" data-act="mute" aria-pressed="false" title="녹음 뮤트">M</button>
+      </div>
+      <div class="strip-name">녹음</div>
+    </div>
+  </aside>
+</div>
 
   <!-- ───────────────── 트랜스포트 ───────────────── -->
   <footer class="transport">
@@ -157,10 +179,14 @@
 
     <div class="sep"></div>
 
-    <button class="btn icon" id="btnZoomOut" title="축소 (−)">－</button>
-    <span class="zoom" id="zoomLabel">×1.0</span>
-    <button class="btn icon" id="btnZoomIn" title="확대 (=)">＋</button>
-    <button class="btn" id="btnFit" title="전체 보기 (F)">⤢ Fit</button>
+    <div class="field">
+      <span>Speed</span>
+      <div class="rate-ctl">
+        <button class="btn step" data-rate="-5" title="−5% ([)">−5</button>
+        <button class="rate-val" id="rateVal" type="button" title="클릭하면 100%로 리셋">100%</button>
+        <button class="btn step" data-rate="5" title="+5% (])">+5</button>
+      </div>
+    </div>
 
     <div class="sep"></div>
 
@@ -365,5 +391,6 @@
   <script src="midi.js"></script>
   <script src="input.js"></script>
   <script src="recording.js"></script>
+  <script src="mixer.js"></script>
 </body>
 </html>

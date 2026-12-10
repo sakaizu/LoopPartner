@@ -44,8 +44,10 @@
       "input.js",
       "midi.js",
       "recording.js",
+      "mixer.js",
       "recording-processor.js",
       "styles.css",
+      "assets/fader-knob.png",
       "vendor/SignalsmithStretch.js",
       "vendor/SignalsmithStretch.LICENSE.txt"
     ],
