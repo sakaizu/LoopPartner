@@ -10,13 +10,17 @@ npm install     # 처음 한 번만
 npm start       # LoopPartner 창이 열립니다
 ```
 
-배포용 macOS 앱을 만들려면:
+`npm ci`로 의존성을 설치한 뒤 각 운영체제에서 배포용 앱을 빌드합니다.
+`npm run build`는 현재 운영체제용 패키지를 만듭니다.
 
-```bash
-npm run build   # → dist/LoopPartner-<버전>-universal.dmg
-```
+| 빌드 환경 | 명령 | 결과물 |
+|---|---|---|
+| macOS | `npm run build:mac` | `dist/LoopPartner-<버전>-universal.dmg` (Apple Silicon · Intel) |
+| Windows | `npm run build:win` | `dist/LoopPartner-<버전>-x64-Setup.exe` (64비트 Windows 설치 프로그램) |
 
-Apple Silicon · Intel 양쪽에서 도는 Universal 바이너리가 만들어집니다.
+GitHub Actions의 **Desktop builds** 워크플로에서는 두 운영체제에서 각각 빌드하고, 설치 파일을 실행 결과의 아티팩트에 올립니다.
+릴리즈를 만들려면 `npm version patch` 등으로 `package.json`과 `package-lock.json`의 버전을 올린 뒤, 해당 커밋과 `v<버전>` 태그를 GitHub에 푸시하세요.
+태그 푸시로 시작한 빌드가 두 운영체제에서 모두 성공하면 GitHub Releases에 Universal DMG와 Windows x64 설치 파일이 함께 공개됩니다.
 
 빌드한 앱을 이 Mac 의 `/Applications` 에 바로 설치(덮어쓰기)하려면:
 
@@ -62,10 +66,21 @@ PORT=4179 node server.js   # 포트가 겹칠 때
 
 ## YouTube 음원 가져오기
 
-macOS에서 [yt-dlp](https://github.com/yt-dlp/yt-dlp), Deno, FFmpeg(`ffprobe` 포함)를 설치하세요.
+macOS와 Windows 데스크톱 앱은 실행할 때 [yt-dlp](https://github.com/yt-dlp/yt-dlp), Deno, FFmpeg(`ffprobe` 포함)를 확인합니다. 누락된 도구가 있으면 **가져오기 → YouTube 링크 → 도구 설치**를 누르세요. 도구가 준비되면 앱을 다시 시작하지 않고 가져올 수 있습니다.
+
+macOS에서는 Homebrew로 도구를 설치합니다. Homebrew가 없다면 앱이 터미널에서 공식 설치 프로그램을 열며, 터미널에 표시되는 안내를 따라야 합니다. 직접 설치하려면 다음 명령을 실행하세요.
 
 ```bash
 brew install yt-dlp deno ffmpeg
+```
+
+Windows 설치 프로그램은 필요한 경우 WinGet으로 yt-dlp, Deno, FFmpeg(`ffprobe` 포함)를 현재 사용자 계정에 설치합니다. 이 단계에는 인터넷 연결과 Windows 앱 설치 관리자(App Installer)가 필요합니다.
+자동 설치에 실패했거나 `npm start`로 실행한다면 PowerShell에서 아래 명령으로 설치한 뒤 LoopPartner를 다시 실행하세요.
+
+```powershell
+winget install --id yt-dlp.yt-dlp --exact --source winget --scope user
+winget install --id DenoLand.Deno --exact --source winget --scope user
+winget install --id Gyan.FFmpeg --exact --source winget --scope user
 ```
 
 앱 또는 로컬 서버 화면에서 **📂 가져오기 → YouTube 링크**를 선택한 뒤 영상 또는 공개 재생목록 링크를 입력하고 **다운로드**를 누르세요.
@@ -185,7 +200,7 @@ PracticeFiles/
 - 한 번 저장한 프로젝트는 이후 **루프를 고칠 때마다 자동 저장**됩니다 (저장 버튼이 주황색이면 미저장 상태).
 - 연습 이름은 메인 화면 상단에서 수정한 뒤 **저장**하거나, 라이브러리 항목의 **이름 변경**으로 수정할 수 있습니다.
 - 라이브러리 창의 **폴더 변경**에서 새 저장 폴더의 절대 경로를 입력할 수 있습니다. 새 폴더에 있는 연습이 목록에 표시되며, 이전 폴더의 연습 파일은 그 위치에 그대로 남습니다. 재시작해도 선택한 폴더를 사용합니다.
-- macOS에서는 라이브러리 창의 **Finder에서 열기**로 현재 저장 폴더를 열 수 있습니다.
+- 라이브러리 창의 **폴더 열기**로 현재 저장 폴더를 열 수 있습니다. macOS에서는 Finder, Windows에서는 파일 탐색기가 열립니다.
 - 같은 음원을 다시 임포트하면 (파일명 + 크기로 판별) 라이브러리에 있던 루프를 자동으로 불러옵니다.
 - 라이브러리 항목의 **삭제** 는 `PracticeFiles/<폴더>` 를 음원까지 통째로 지웁니다.
 - 폴더를 통째로 복사하면 다른 컴퓨터로 연습 세트를 옮길 수 있습니다.
@@ -244,7 +259,7 @@ PracticeFiles/
 `POST /api/projects/:id/practice-time` (세션별 누적 연습 시간 기록) ·
 `POST /api/import/youtube` (로컬 접속 전용, JSON 필드 `url`, 선택 필드 `name`) ·
 `PUT /api/library` (로컬 접속 전용, JSON 필드 `dir`) ·
-`POST /api/library/open` (macOS 로컬 접속 전용)
+`POST /api/library/open` (macOS · Windows 로컬 접속 전용)
 
 재생은 `<audio>` 엘리먼트(`preservesPitch`로 음정 유지 속도 조절), 파형은 Web Audio의
 `decodeAudioData`로 뽑은 피크를 캔버스 2장(파형 / 재생헤드)에 나눠 그립니다.

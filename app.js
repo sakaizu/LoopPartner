@@ -1855,7 +1855,7 @@ $('libFolder').onclick = async () => {
   });
 };
 
-$('libFinder').onclick = async () => {
+$('libOpenFolder').onclick = async () => {
   if (!await ensureServer()) return;
   try {
     await libraryFetch('/api/library/open', { method: 'POST' });
@@ -1934,7 +1934,66 @@ const youtubeForm = $('youtubeForm');
 const youtubeSubmit = $('youtubeSubmit');
 const youtubeClose = $('youtubeClose');
 const youtubeStatus = $('youtubeStatus');
+const youtubeToolsStatus = $('youtubeToolsStatus');
+const youtubeInstallTools = $('youtubeInstallTools');
+const youtubeToolsApi = window.loopPartnerYouTubeTools;
 const importDialog = $('importDialog');
+let youtubeTools;
+let youtubeToolsBusy = false;
+let youtubeImportBusy = false;
+
+function updateYouTubeControls() {
+  const missing = youtubeTools?.missing || [];
+  youtubeSubmit.disabled = youtubeImportBusy || youtubeToolsBusy || missing.length > 0;
+  youtubeClose.disabled = youtubeImportBusy;
+  youtubeInstallTools.disabled = youtubeToolsBusy || youtubeImportBusy;
+  youtubeInstallTools.hidden = !missing.length;
+  youtubeToolsStatus.hidden = !youtubeToolsBusy && !missing.length;
+  if (youtubeToolsBusy) {
+    youtubeToolsStatus.textContent = youtubeTools?.needsHomebrew
+      ? '터미널에서 Homebrew 설치를 완료해 주세요. 이어서 가져오기 도구를 설치합니다.'
+      : 'YouTube 가져오기 도구를 설치하는 중…';
+  } else if (missing.length) {
+    const setup = youtubeTools.needsHomebrew ? 'Homebrew를 먼저 설치합니다. ' : '';
+    youtubeToolsStatus.textContent = `${setup}${youtubeTools.error || '설치가 필요한 도구'} · ${missing.join(', ')}`;
+    youtubeInstallTools.textContent = youtubeTools.error ? '다시 설치' : '도구 설치';
+  }
+}
+
+async function checkYouTubeSetup(showNotice = false) {
+  if (!youtubeToolsApi || youtubeToolsBusy) return;
+  try {
+    const status = await youtubeToolsApi.check();
+    if (youtubeToolsBusy) return;
+    if (youtubeTools?.error && status.missing.length) status.error = youtubeTools.error;
+    youtubeTools = status;
+    updateYouTubeControls();
+    if (showNotice && status.missing.length) {
+      toast('YouTube 가져오기에 필요한 도구가 없습니다. 가져오기 → YouTube 링크에서 설치할 수 있습니다.', 7000);
+    }
+  } catch (err) {
+    console.warn('YouTube 도구 확인 실패', err);
+  }
+}
+
+youtubeInstallTools.onclick = async () => {
+  if (youtubeToolsBusy || !youtubeTools?.missing.length) return;
+  youtubeToolsBusy = true;
+  youtubeStatus.textContent = '';
+  updateYouTubeControls();
+  try {
+    youtubeTools = await youtubeToolsApi.install();
+    if (!youtubeTools.missing.length) {
+      youtubeStatus.textContent = '도구 설치가 완료되었습니다.';
+      if (!youtubeDialog.open) toast(youtubeStatus.textContent);
+    }
+  } catch (err) {
+    youtubeTools.error = err.message.replace(/^Error invoking remote method '[^']+': Error: /, '');
+  } finally {
+    youtubeToolsBusy = false;
+    updateYouTubeControls();
+  }
+};
 
 $('btnOpen').onclick = () => importDialog.showModal();
 $('importClose').onclick = () => importDialog.close();
@@ -1946,15 +2005,17 @@ $('importYouTube').onclick = () => {
   importDialog.close();
   youtubeStatus.textContent = '';
   youtubeDialog.showModal();
+  checkYouTubeSetup();
 };
 youtubeClose.onclick = () => youtubeDialog.close();
 youtubeDialog.addEventListener('cancel', (e) => {
-  if (youtubeSubmit.disabled) e.preventDefault();
+  if (youtubeImportBusy) e.preventDefault();
 });
 youtubeForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (youtubeSubmit.disabled) return;
-  youtubeSubmit.disabled = youtubeClose.disabled = true;
+  youtubeImportBusy = true;
+  updateYouTubeControls();
   youtubeStatus.textContent = '음원을 가져오는 중…';
   try {
     if (location.protocol === 'file:') throw new Error(offlineHint());
@@ -1974,12 +2035,15 @@ youtubeForm.addEventListener('submit', async (e) => {
     await openLibrary();
   } catch (err) {
     youtubeStatus.textContent = `가져오기 실패 · ${err.message}`;
+    checkYouTubeSetup();
   } finally {
-    youtubeSubmit.disabled = youtubeClose.disabled = false;
+    youtubeImportBusy = false;
+    updateYouTubeControls();
   }
 });
 
 checkServer();
+checkYouTubeSetup(true);
 
 /* ── json 내보내기 / 가져오기 (백업용) ── */
 $('btnExport').onclick = () => {

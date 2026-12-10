@@ -8,6 +8,7 @@ const { app, BrowserWindow, ipcMain, Menu, screen, session, systemPreferences } 
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
+const { checkYouTubeTools, installYouTubeTools } = require('./youtube-tools');
 
 const PORT = Number(process.env.PORT) || 4178;
 const APP_ORIGIN = `http://localhost:${PORT}`;
@@ -100,6 +101,19 @@ function isAppFrame(event) {
   return !!mainWindow && event.sender === mainWindow.webContents &&
     event.senderFrame === mainWindow.webContents.mainFrame &&
     !!event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`);
+}
+
+function setupYouTubeTools() {
+  let installation;
+  ipcMain.handle('youtube-tools-check', (event) => {
+    if (!isAppFrame(event)) throw new Error('Invalid YouTube tools request');
+    return checkYouTubeTools();
+  });
+  ipcMain.handle('youtube-tools-install', (event) => {
+    if (!isAppFrame(event)) throw new Error('Invalid YouTube tools request');
+    installation ??= installYouTubeTools().finally(() => { installation = undefined; });
+    return installation;
+  });
 }
 
 function setupMidiPreferences() {
@@ -220,6 +234,7 @@ app.whenReady().then(() => {
   setupMediaPermissions();
   setupMidiPanelResize();
   setupMidiPreferences();
+  setupYouTubeTools();
   createWindow();
 });
 

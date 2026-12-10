@@ -6,9 +6,11 @@
   "feedbackEndpoint": "https://looppartner-feedback.sounddecor16.chatgpt.site/api/feedback",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --mac",
+    "build": "electron-builder",
+    "build:mac": "electron-builder --mac",
+    "build:win": "electron-builder --win",
     "install-app": "bash scripts/install-mac.sh",
-    "build:install": "npm run build && npm run install-app"
+    "build:install": "npm run build:mac && npm run install-app"
   },
   "devDependencies": {
     "@electron/osx-sign": "1.3.1",
@@ -35,10 +37,21 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist"
     },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "${productName}-${version}-${arch}-Setup.${ext}"
+    },
     "files": [
       "main.js",
       "preload.js",
       "server.js",
+      "youtube-tools.js",
+      "scripts/install-homebrew.command",
       "index.html",
       "app.js",
       "input.js",

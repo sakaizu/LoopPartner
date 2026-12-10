@@ -1,0 +1,82 @@
+name: Desktop builds
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'v[0-9]*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: mac
+            runner: macos-15
+            artifact: dist/*.dmg
+          - platform: win
+            runner: windows-2022
+            artifact: dist/*-Setup.exe
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check release version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          expected="v$(node -p "require('./package.json').version")"
+          if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
+            echo "::error::Tag must match package.json version ($expected)"
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run build:${{ matrix.platform }} -- --publish never
+      - uses: actions/upload-artifact@v6
+        with:
+          name: LoopPartner-${{ matrix.platform }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-release-${{ github.ref }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: LoopPartner-*
+          path: release-assets
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mac="release-assets/LoopPartner-mac/LoopPartner-${version}-universal.dmg"
+          win="release-assets/LoopPartner-win/LoopPartner-${version}-x64-Setup.exe"
+          test -s "$mac"
+          test -s "$win"
+
+          options=()
+          if [[ "$version" == *-* ]]; then
+            options+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "$mac" "$win" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "LoopPartner $GITHUB_REF_NAME" "${options[@]}"
