@@ -230,6 +230,10 @@ function buildMenu() {
 }
 
 app.whenReady().then(() => {
+  // 패키징된 앱은 번들 아이콘을 쓰고, 개발 실행(npm start)에서만 Dock 아이콘을 직접 지정한다
+  if (process.platform === 'darwin' && !app.isPackaged) {
+    app.dock.setIcon(path.join(__dirname, 'build', 'icon.png'));
+  }
   buildMenu();
   setupMediaPermissions();
   setupMidiPanelResize();
